@@ -17,8 +17,8 @@ this is the first layer of.
 
 Enumeration never needs mMACE (it is
 ``advisors/magnetic_config.enumerate_magnetic_orderings``, the same
-enumlib-backed path the existing heuristic tier already uses, run on a
-worker process in a private directory, #136, over the sites
+spinforge-backed path the existing heuristic tier already uses (#308), run
+on a worker process, over the sites
 ``analysis/local_moments.py`` says carry a local moment, #143, keeping only
 the orderings that keep a slab's, wire's or boxed molecule's vacuum
 vectors, #144) and returns
@@ -39,7 +39,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TypedDict
 
 from pymatgen.core import Structure
 
@@ -76,6 +76,28 @@ class MagneticOrderingCandidate:
         return {"magnetic_ordering": self.label}
 
 
+class CandidateDocument(TypedDict):
+    """One candidate magnetic ordering. Send its overrides with the same
+    structure to explain or run to prepare inputs for it."""
+
+    label: str
+    formula: str
+    natoms: int
+    energy_per_atom_ev: float | None
+    status: str | None
+    is_recommended: bool
+    overrides: dict[str, str]
+
+
+class MagneticOrderingsDocument(TypedDict):
+    """A structure's candidate magnetic orderings, ranked by mMACE energy
+    per atom when ranked is true."""
+
+    ranked: bool
+    candidates: list[CandidateDocument]
+    warnings: list[Warning]
+
+
 @dataclass(frozen=True, slots=True)
 class MagneticOrderingsReport:
     candidates: tuple[MagneticOrderingCandidate, ...]
@@ -83,7 +105,7 @@ class MagneticOrderingsReport:
     warnings: tuple[Warning, ...] = ()
 
 
-def candidate_to_json(candidate: MagneticOrderingCandidate) -> dict[str, Any]:
+def candidate_to_json(candidate: MagneticOrderingCandidate) -> CandidateDocument:
     """The JSON-safe projection of one candidate -- shared by
     ``cli/_magnetic_orderings.py`` and ``server/_handlers.py`` so both
     transports report the same shape.
@@ -106,7 +128,7 @@ def candidate_to_json(candidate: MagneticOrderingCandidate) -> dict[str, Any]:
     }
 
 
-def report_to_json(report: MagneticOrderingsReport) -> dict[str, Any]:
+def report_to_json(report: MagneticOrderingsReport) -> MagneticOrderingsDocument:
     return {
         "ranked": report.ranked,
         "candidates": [candidate_to_json(candidate) for candidate in report.candidates],
@@ -147,7 +169,8 @@ def list_magnetic_orderings(
     worker: WorkerProcess | None = None,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> MagneticOrderingsReport:
-    """List every magnetic-ordering candidate for ``structure``.
+    """List the magnetic-ordering candidates for ``structure``, at most 16
+    of each kind (``enumerate_magnetic_orderings``).
 
     ``rank_with_mmace=True`` additionally relaxes every candidate's moments
     on the mMACE potential energy surface and marks the lowest
@@ -162,21 +185,18 @@ def list_magnetic_orderings(
     Also warns (rather than silently listing "fm" alone, indistinguishable
     from "this structure genuinely has no AFM candidates") whenever
     ``structure`` has local moments but no AFM candidate came back: AFM
-    enumeration could not run or find one (the common real case being
-    enumlib not installed), no site carries a local d or f moment to order
-    (a radical such as solid O2, #143), or which sites carry one could not
-    be determined. A closed-shell structure (Si) lists "fm" alone silently.
-    Raises ``StructureInputError`` for a disordered ``structure``
+    enumeration could not run, finish or find one (a search refused or past
+    its time limit, or no compensated ordering), no site carries a
+    local d or f moment to order (a radical such as solid O2, #143), or
+    which sites carry one could not be determined. A closed-shell
+    structure (Si) lists "fm" alone silently. Raises
+    ``StructureInputError`` for a disordered ``structure``
     (``inputs.structure.require_ordered``).
     """
     require_ordered(structure)
     moments = local_moments(structure)
-    candidates, afm_warning = enumerate_magnetic_orderings(structure, moments)
-    warnings = (
-        (afm_warning,)
-        if afm_warning is not None and _has_moments_to_order(moments)
-        else ()
-    )
+    candidates, listing_warnings = enumerate_magnetic_orderings(structure, moments)
+    warnings = listing_warnings if _has_moments_to_order(moments) else ()
 
     if not rank_with_mmace:
         return MagneticOrderingsReport(

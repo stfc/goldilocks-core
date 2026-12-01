@@ -13,7 +13,6 @@ import importlib.util
 import json
 import math
 import re
-import shutil
 import threading
 import time
 from importlib.machinery import ModuleSpec
@@ -331,7 +330,7 @@ def test_a_ranked_listing_with_a_non_finite_energy_is_strict_json(
         "enumerate_magnetic_orderings",
         lambda structure, moments: (
             (("fm", structure), ("afm-1", _BCC_IRON_AFM)),
-            None,
+            (),
         ),
     )
 
@@ -601,19 +600,19 @@ def test_serve_stops_on_a_bad_device_before_either_transport_starts(
 
     started = []
     monkeypatch.setattr(http, "serve", lambda **kwargs: started.append("http"))
-    monkeypatch.setattr(mcp, "serve", lambda: started.append("mcp"))
+    monkeypatch.setattr(mcp, "serve", lambda **kwargs: started.append("mcp"))
     monkeypatch.setenv(DEVICE_ENV, "gpu")
 
+    options = {"host": None, "port": None, "static_root": None}
+    mcp_options = {"mcp_transport": "stdio", "publish_root": None}
     for transport in ("http", "mcp"):
         with pytest.raises(ValueError, match=f"^{DEVICE_ENV}="):
             _serve.run(
-                argparse.Namespace(
-                    transport=transport, host="127.0.0.1", port=8000, static_root=None
-                )
+                argparse.Namespace(transport=transport, **options, **mcp_options)
             )
 
     monkeypatch.setenv(DEVICE_ENV, "cpu")
-    _serve.run(argparse.Namespace(transport="mcp"))
+    _serve.run(argparse.Namespace(transport="mcp", **options, **mcp_options))
     assert started == ["mcp"]
 
 
@@ -655,7 +654,10 @@ def test_a_listing_above_the_atom_limit_comes_back_unranked_saying_why(
     _configure_checkpoint(monkeypatch, tmp_path)
     _report_mace_installed(monkeypatch)
     monkeypatch.setenv(MAX_ATOMS_ENV, "1")
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        "goldilocks_core.advisors.magnetic_config.enumerate_orderings",
+        lambda *_args, **_kwargs: (),
+    )
 
     monkeypatch.setattr(magnetic_ordering_ml, "WorkerProcess", _no_worker)
 
@@ -708,7 +710,7 @@ def test_a_ranking_process_that_dies_fails_the_listing(
         "enumerate_magnetic_orderings",
         lambda structure, moments: (
             (("fm", structure), ("afm-1", _BCC_IRON_AFM)),
-            None,
+            (),
         ),
     )
 
@@ -774,7 +776,7 @@ def test_rank_orderings_ranks_antiferromagnetic_nio_below_ferromagnetic(
     # rocksalt Ni sublattice, oxygen unsigned -- the same shape
     # ``magnetic_config.enumerate_magnetic_orderings`` lists for a real
     # enumerator candidate, built here directly since this test does not
-    # need enumlib.
+    # need the enumeration.
     ni_up, ni_down = Species("Ni", spin=1), Species("Ni", spin=-1)
     nio_afm = Structure(
         nio_fm.lattice,

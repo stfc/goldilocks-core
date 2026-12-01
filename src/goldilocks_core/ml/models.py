@@ -43,8 +43,6 @@ class QrfKpointsConfig:
     model: ModelSpec
     model_asset: AssetSpec | None
     model_file: str
-    confidence: float
-    correction: float
     metallicity_model: ModelSpec
     metallicity_asset: AssetSpec | None
     metallicity_checkpoint_file: str
@@ -55,7 +53,6 @@ def load_default_qrf_config(path: PathLike | None = None) -> QrfKpointsConfig:
     data = _load_registry(path)
     kpoints = data["defaults"]["kpoints"]
     metallicity = kpoints["metallicity"]
-    calibration = kpoints["calibration"]
     model_asset = _asset_spec(kpoints.get("asset"))
     metallicity_asset = _asset_spec(metallicity.get("asset"))
     model_file = (
@@ -68,8 +65,6 @@ def load_default_qrf_config(path: PathLike | None = None) -> QrfKpointsConfig:
         model=_model_spec(kpoints, model_file),
         model_asset=model_asset,
         model_file=model_file,
-        confidence=kpoints["interval_confidence"],
-        correction=calibration["correction"],
         metallicity_model=_model_spec(metallicity, checkpoint_file),
         metallicity_asset=metallicity_asset,
         metallicity_checkpoint_file=checkpoint_file,

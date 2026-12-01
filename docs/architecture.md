@@ -200,8 +200,8 @@ Inside `advise()` itself, the three phases are:
   and `service/_pseudo.py`. It starts with the simulated cell
   (`service/_magnetic.py`): `magnetic_config.magnetic_cell` resolves spin
   polarization, spin-orbit coupling and a magnetic spin-orbit run's moment
-  direction, and applies the requested magnetic ordering, the only enumlib
-  call, which can replace the input with a different cell;
+  direction, and applies the requested magnetic ordering, the only
+  enumeration call, which can replace the input with a different cell;
   `magnetic_config.framed_cell` then writes that cell in the frame where pw.x
   keeps the most of its point group (`pw_symmetry.pw_frame`). Table selection
   then reads the cell's spin-orbit switch, and
@@ -474,7 +474,7 @@ requirements.
   names each UPF by `table_id`, `asset_path` and `content_sha256`, so two
   machines with the same assets publish the same records. Keep authentication
   and deployment controls explicit; see
-  [CLI transport security](cli.md#http-security).
+  [transport security](agents.md#security).
 - **Keep imports direct.** Package code imports from the module defining a
   name. The top-level `goldilocks_core` package deliberately exports
   nothing; library users import directly from `goldilocks_core.service`
@@ -519,19 +519,20 @@ bodies, CLI `--json` output and `goldilocks.json` raise on a non-finite float
 instead of writing `Infinity`, `NaN` or a silent `null`. Records therefore
 never hold one: a bound or value with no finite number is `None` (for example
 the upper end of the Gamma-only mesh's `k_distance_interval`), and the
-override models reject `inf` and `nan`. MCP's text content, which pydantic
-serializes and would write as `Infinity`, depends on the same rule.
+override models reject `inf` and `nan`. MCP's text content is the same
+document as strict JSON (`json.dumps(..., allow_nan=False)`), so it depends on
+the same rule.
 
 There is no per-transport service object to own. `server/readiness.py`'s
 `AssetReadiness` caches asset-availability checks (used by `GET /ready`)
 across requests within one running process.
 
 Requests run concurrently on threads (FastAPI's threadpool, MCP's
-`asyncio.to_thread`), so no request may change process-wide state such as the
-working directory. pymatgen's enumlib caller `chdir`s the whole process, so
-magnetic-ordering enumeration runs on one long-lived worker process
-(`worker_process.py`), one call at a time, in a private temporary directory
-(`advisors/magnetic_enumeration.py`). mace sets torch's default dtype for the
+`anyio.to_thread.run_sync`), so no request may change process-wide state such as the
+working directory. Magnetic-ordering enumeration (spinforge) runs on one
+long-lived worker process (`worker_process.py`), one call at a time
+(`advisors/magnetic_enumeration.py`), so its group-theory stack stays out of
+the server and CLI processes. mace sets torch's default dtype for the
 whole process, which breaks float32 models built on other threads, so the
 server and CLI processes never import it: `is_magnetic` predictions run on a
 second long-lived worker (`ml/mace_process.py`), which is replaced by a fresh,
@@ -587,9 +588,17 @@ until that archive has arrived, and retrying a failed preview refreshes the
 preview without saving a file.
 A magnetic-ordering listing is stored with the structure it was requested for
 and shown only while that structure is open. Opening another structure aborts
-a listing still in flight, and Download selected builds and names each
-candidate bundle from the listing's own structure. A failed listing keeps its
-error on the card and is sent again only by its Retry listing button.
+a listing still in flight. A failed listing keeps its error on the card and is
+sent again only by its Retry listing button. The candidates ticked in Magnetic
+Orderings are kept beside the listing, so ticking during a ranking cannot drop
+its result; they are the orderings Bundle offers (`bundleOrderings`: the ticked
+ones, or fm while none is). Bundle's Magnetic ordering menu makes one of them
+the draft's ordering: it sets `magnetic_ordering` to the candidate (unset for
+fm, the uploaded cell) and clears `starting_magnetization`, whose keys are the
+previous cell's site labels. Unticking the ordering Bundle shows moves it to
+the first one still offered. With several offered, Bundle's Download generates
+each from the listing's own structure and saves one archive with a folder per
+ordering.
 
 After changing the wire contract, run these from the repository root with the
 HTTP extra installed:

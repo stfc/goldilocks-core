@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import zipfile
 from pathlib import Path
@@ -17,14 +18,17 @@ from goldilocks_core.analysis.is_metal import is_metal
 from goldilocks_core.assets.pseudopotentials.upf import PseudoMetadata
 from goldilocks_core.bundle import (
     ArchiveOutput,
+    BundleExists,
     BundleInput,
     BundleStep,
     DirectoryOutput,
+    InvalidPublishRoot,
     RequestIdentity,
     archive_bytes,
     bundle_files,
     is_complete,
     publish,
+    resolve_publish_root,
 )
 from goldilocks_core.resolution import (
     Blocked,
@@ -376,8 +380,52 @@ def test_publish_never_overwrites_an_existing_destination(
     destination = tmp_path / "target"
 
     publish(bundle_input, output_type(destination))
-    with pytest.raises(FileExistsError):
+    with pytest.raises(BundleExists, match="already exists") as excinfo:
         publish(bundle_input, output_type(destination))
+
+    assert excinfo.value.public_error()["kind"] == "bundle_exists"
+
+
+def test_a_publish_root_must_be_an_existing_directory(tmp_path, monkeypatch) -> None:
+    """Resolved once, absolute, so later publications ignore the cwd."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "a-file").write_text("")
+
+    assert resolve_publish_root("runs") == (tmp_path / "runs").resolve()
+    for root in ("missing", "a-file"):
+        with pytest.raises(InvalidPublishRoot, match="not an existing directory"):
+            resolve_publish_root(root)
+
+
+@pytest.mark.parametrize("root", ["", "  "])
+def test_an_empty_publish_root_is_refused_not_read_as_the_cwd(
+    root, tmp_path, monkeypatch
+) -> None:
+    """#316: ``--publish-root "$RUNS"`` with ``RUNS`` unset published into
+    whatever directory the host started the server in."""
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(InvalidPublishRoot, match="publish root is empty"):
+        resolve_publish_root(root)
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="needs POSIX permission bits that bind this process (not root)",
+)
+@pytest.mark.parametrize("mode", [0o555, 0o666], ids=["read-only", "not-enterable"])
+def test_a_publish_root_this_process_cannot_write_into_is_refused(
+    mode, tmp_path
+) -> None:
+    """#316: read-only (555) or not enterable (666), the server used to start
+    and then fail every publishing run with a bare PermissionError."""
+    root = tmp_path / "root"
+    root.mkdir(mode=0o755)
+    root.chmod(mode)
+
+    with pytest.raises(InvalidPublishRoot, match="this process can write into"):
+        resolve_publish_root(root)
 
 
 @pytest.mark.parametrize("output_type", [DirectoryOutput, ArchiveOutput])

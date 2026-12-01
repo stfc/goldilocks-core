@@ -13,6 +13,9 @@ from pathlib import Path
 PACKAGE = "goldilocks_core"
 ROOT = Path(__file__).resolve().parents[1]
 LIMITS = {
+    # + advisors.magnetic_enumeration.NotEnumerated: a search refused or past
+    #   its time limit degrades with its reason (#315)
+    "advisors.magnetic_config": (12, 25),
     # + advisors.k_path for the band path notices (#118)
     # + advisors.q_sampling and advisors.phonon for the phonon tasks' notices (#215)
     "advisors.warning_catalogue": (15, 24),
@@ -26,8 +29,14 @@ LIMITS = {
     "checks": (17, 31),
     "cli.core": (11, 16),  # + cli._output.command_stdout (#183)
     # + _handlers.build_ranking_queue and submit_ranking for ranking jobs (#261)
-    "server.http": (5, 14),
-    "server.mcp": (5, 10),
+    # + the request/response/error documents OpenAPI describes (#299)
+    "server.http": (5, 24),
+    # + the response documents behind each tool's outputSchema, and the
+    #   publish root's resolution and request document (#299)
+    "server.mcp": (5, 20),
+    # + the typed response documents, and bundle publishing for an MCP
+    #   publish root (#299)
+    "server._handlers": (12, 28),
     # + analysis.geometry.GeometryFacts for the geometry_eff record (#210)
     "service._system": (14, 23),
     "service._dos": (16, 26),

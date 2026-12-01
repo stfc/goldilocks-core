@@ -272,6 +272,42 @@ def test_the_bundle_cites_every_model_and_the_table() -> None:
     assert manifest["records"]["pseudo_table"]["citations"] == [_TABLE_CITATION]
 
 
+@pytest.mark.usefixtures("fixture_table", "stub_models")
+def test_phonon_meshes_from_qrf95_s_lower_end_and_scf_from_its_median() -> None:
+    """#309: on QRF95's prediction for MC3D Si, ``/explain`` meshes the scf
+    task from the median and the phonon task's scf step from the interval's
+    lower end, the forest's q0.05, a denser mesh still above the q-mesh, so not
+    raised. Both records keep the model as it returned; the phonon one says
+    which end it took and that the interval is uncalibrated."""
+    lower, _upper = _QRF95_DETAILS["interval"]
+
+    def k_sampling_of(task: str) -> dict[str, Any]:
+        document = ComputeRequestDocument(
+            structure_content=mc3d_42058_silicon().to(fmt="cif"),
+            hpc="scarf",
+            task=task,
+        )
+        return _handlers.explain(document)["records"]["k_sampling"]
+
+    scf = k_sampling_of("scf_single_point")
+    phonon = k_sampling_of("phonon")
+
+    assert scf["value"]["k_distance"] == 0.21744443476200104
+    assert scf["source_note"] is None
+    assert phonon["value"]["k_distance"] == lower
+    assert phonon["value"]["mesh"] > scf["value"]["mesh"]
+    assert phonon["source_note"] == (
+        "The phonon tasks start from QRF95's lower interval end, the forest's "
+        "q0.05 k-distance of 0.1117 1/Angstrom rather than its median of "
+        "0.2174, for the denser mesh. The published model records no "
+        "conformal calibration, so that end carries no coverage guarantee."
+    )
+    for record in (scf, phonon):
+        assert record["source"] == "ml"
+        assert record["model"]["value"] == 0.21744443476200104
+        assert record["model"]["details"] == _QRF95_DETAILS
+
+
 @pytest.mark.usefixtures("real_assets")
 def test_installed_models_are_named_in_the_records() -> None:
     """Local only: the installed is_metal CGCNN and QRF95 name themselves in

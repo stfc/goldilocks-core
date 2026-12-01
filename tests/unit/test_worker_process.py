@@ -19,6 +19,7 @@ import pytest
 from goldilocks_core.worker_process import (
     WorkerDied,
     WorkerProcess,
+    WorkerTimedOut,
     run_in_fresh_process,
 )
 
@@ -32,6 +33,20 @@ os._exit(0)
 """
 """Starts a worker, records its PID, then ends without interpreter shutdown,
 as a SIGKILL or a forked test runner's ``os._exit`` does."""
+
+_ORPHANED_CALL_SCRIPT = """
+import os, sys, threading, time
+from goldilocks_core.worker_process import WorkerProcess
+
+worker = WorkerProcess()
+with open(sys.argv[1], "w") as pid_file:
+    pid_file.write(str(worker.run(os.getpid)))
+threading.Thread(target=worker.run, args=(time.sleep, 60), daemon=True).start()
+time.sleep(0.5)
+os._exit(0)
+"""
+"""Starts a worker, records its PID, sends it a 60 s call, then ends while
+the call runs, as a SIGTERM to the caller alone does."""
 
 _UNGUARDED_SCRIPT = """
 import os, sys
@@ -139,6 +154,23 @@ def test_kill_from_another_thread_ends_the_call_in_progress() -> None:
         worker.run(os.getpid)
 
 
+def test_a_call_past_its_time_limit_ends_the_child_and_the_next_starts_another() -> (
+    None
+):
+    """#315: a call that runs past ``timeout_s`` raises ``WorkerTimedOut``
+    and ends its child; unlike ``kill``, the worker goes on with a new one."""
+    worker = WorkerProcess()
+    timed_out = worker.run(os.getpid)
+
+    started = time.monotonic()
+    with pytest.raises(WorkerTimedOut):
+        worker.run(time.sleep, 30, timeout_s=0.5)
+
+    assert time.monotonic() - started < 10
+    _until_exited(timed_out)
+    assert worker.run(os.getpid, timeout_s=30) not in {timed_out, os.getpid()}
+
+
 def _until_exited(pid: int) -> None:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -216,6 +248,28 @@ def test_a_worker_exits_when_its_caller_dies_without_shutting_it_down(
     try:
         completed = subprocess.run(
             [sys.executable, "-c", _ORPHANING_SCRIPT, str(pid_file)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        raise
+
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_a_worker_busy_with_a_call_exits_when_its_caller_dies(
+    tmp_path: Path,
+) -> None:
+    """#315: a call in progress does not read the request pipe, so the
+    worker notices its caller is gone from its parent process id instead,
+    not once the 60 s call returns."""
+    pid_file = tmp_path / "worker.pid"
+
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", _ORPHANED_CALL_SCRIPT, str(pid_file)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             timeout=30,

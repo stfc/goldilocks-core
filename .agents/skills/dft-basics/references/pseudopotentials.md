@@ -36,14 +36,23 @@ The exchange-correlation functional used to generate the pseudopotential should 
 
 Mixing functionals can sometimes be done deliberately, but Goldilocks should not recommend it silently.
 
-## SSSP families
+## Tables in Goldilocks
 
-SSSP provides curated pseudopotential families for Quantum ESPRESSO workflows:
+Goldilocks uses registered tables only (`capabilities` lists
+`pseudopotential_tables`), from PseudoDojo and SSSP. Each table has one
+functional (PBEsol, PBE or LDA), an accuracy (`efficiency` or `precision`) and
+a relativistic treatment (`-sr` scalar, `-fr` fully relativistic, PseudoDojo
+only).
 
-- **Efficiency** — selected to reduce cost while maintaining acceptable accuracy for screening and high-throughput work.
-- **Precision** — selected for stricter accuracy, usually with higher cutoffs and greater computational cost.
-
-When a user asks for speed, screening, or exploratory runs, Efficiency may be appropriate. When they ask for production accuracy, final energies, forces, or benchmark-quality work, Precision is usually safer.
+- Selection takes an `efficiency` table that matches the `functional` record
+  (PBEsol by default) and the relativistic treatment the spin-orbit switch
+  asks for, PseudoDojo before SSSP. Lanthanides and actinides need an SSSP
+  table.
+- `pseudo_table_id` pins a table; one that does not match is refused with the
+  reason.
+- `precision` tables are registered but refused, pinned or not. Do not
+  recommend one.
+- Own UPF files are not supported.
 
 ## Cutoffs
 
@@ -54,18 +63,20 @@ Plane-wave pseudopotential calculations need cutoffs, usually:
 
 Cutoffs should come from reliable metadata when possible. If metadata is missing, selection should emit a structured warning instead of letting a generator invent a quiet fallback.
 
+Goldilocks's `cutoffs` record takes the largest hint across the elements. For a table that publishes no charge-density cutoff (PseudoDojo), it writes the table's `charge_density_dual` times `ecutwfc`, with the notice `cutoffs.ecutrho_derived_from_dual`.
+
 Ultrasoft and PAW datasets often need a higher charge-density cutoff relative to wavefunction cutoff than norm-conserving datasets.
 
 ## Selection chain
 
 Keep pseudopotential work in stages:
 
-1. **Analyse** the structure and calculation target: elements, heavy elements, magnetic candidates, possible semicore needs, oxidation/valence concerns when known.
-2. **Advise** on family, functional, and relativistic treatment.
-3. **Select** concrete files for each element and derive cutoffs from metadata.
-4. **Generate** target-code syntax from the selected files and cutoffs.
+1. **Analysis** reports the elements and structure facts.
+2. **Advisors** decide the `functional` and the spin-orbit switch (`magnetic`), then the table (`pseudo_table`), each element's file (`pseudopotentials`) and the `cutoffs`.
+3. **Checks** refuse a request whose table cannot be selected or is not installed.
+4. **Generation** writes `ATOMIC_SPECIES`, `ecutwfc` and `ecutrho` from those records.
 
-Generators should not choose pseudopotential families, relativistic treatment, or cutoffs. Those are scientific/numerical decisions.
+Generators should not choose pseudopotential tables, relativistic treatment, or cutoffs. Those are scientific/numerical decisions.
 
 ## SOC gotchas
 

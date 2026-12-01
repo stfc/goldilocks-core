@@ -164,9 +164,9 @@ from goldilocks_core.service import (
     ResourceOverrides,
     SystemOverrides,
 )
-from goldilocks_core.types import CalcTask
+from goldilocks_core.types import CalcTask, CodeName
 
-VOCABULARY_VERSION = "5"
+VOCABULARY_VERSION = "6"
 """Bump when the settings/facts vocabulary changes in a way other
 ecosystem repos (ml/agent/data) need to know about -- goldilocks-core
 -design.md S4.2's cross-repo validation antidote."""
@@ -180,7 +180,7 @@ SOURCES: tuple[Literal["human", "ml", "llm", "heuristic"], ...] = (
 """Order is priority, matching ``resolution.Source`` -- closed, four
 tiers, per design point (5)."""
 
-_CODE = "quantum_espresso"
+_CODE: CodeName = "quantum_espresso"
 _TASK = "scf_single_point"
 _DOS_TASK = "dos"
 _BAND_TASK = "band"
@@ -257,26 +257,34 @@ def _approaches(ml_target: str | None) -> list[str]:
     return ["human", "heuristic"]
 
 
+# ``path`` is ``[]`` for the record's value itself, ``None`` where the record
+# holds no value of the setting (an input-only knob such as ``extra_bands``,
+# which only shifts ``nbnd``) (#187).
 class ResolvedIn(TypedDict):
-    """Where a setting's resolved value is published (#187): ``record`` is
-    the record of the decision the setting feeds, in ``explain``/``run``'s
-    ``records``; ``path`` the keys leading to the setting's own value inside
-    that record's ``value`` -- ``[]`` for the value itself, ``None`` where
-    the record holds no value of the setting (an input-only knob such as
-    ``extra_bands``, which only shifts ``nbnd``)."""
+    """Where explain and run publish a setting's resolved value: the record,
+    and the keys inside its value that lead to the setting (empty for the
+    value itself, null when the record holds none)."""
 
     record: str
     path: list[str] | None
 
 
-class Setting(TypedDict, total=False):
-    """One ``--set``-able key. ``tasks`` are the tasks it applies to;
-    ``steps``/``programs`` are the steps (purposes, the names of
-    ``steps.<purpose>.<key>``) and programs a ``per_step`` setting applies
-    to, ``None`` for a ``system`` or ``task`` setting, set once per task.
-    ``structure_specific`` is whether a value is a judgement about the
-    structure it was set for (#188, ``_SettingExtra``); ``resolved_in``
-    where its resolved value is published (#187)."""
+# A tuple setting's array bounds, under JSON Schema's own key names: the
+# functional form keeps those camelCase names string literals.
+_ArrayBounds = TypedDict(  # noqa: UP013
+    "_ArrayBounds",
+    {"items": str, "minItems": int | None, "maxItems": int | None},
+    total=False,
+)
+
+
+# ``steps``/``programs`` are None for a system or task setting, set once per
+# task; ``structure_specific`` comes from ``_SettingExtra`` (#188).
+class Setting(_ArrayBounds, total=False):
+    """A key that overrides can set: its type, unit, default and allowed
+    values; the codes, tasks, steps (the <step> of steps.<step>.<key>) and
+    programs it applies to; whether a value belongs to one structure; where
+    its resolved value is published; and the approaches that can decide it."""
 
     key: str
     group: str
@@ -298,6 +306,9 @@ class Setting(TypedDict, total=False):
 
 
 class Fact(TypedDict):
+    """A judgement about the structure (e.g. is_metal), the approaches that
+    can decide it, and whether overrides can set it."""
+
     key: str
     type: str
     values: list[str] | None
@@ -308,6 +319,10 @@ class Fact(TypedDict):
 
 
 class Capabilities(TypedDict):
+    """What this installation can prepare: codes, tasks, facts, settings,
+    pseudopotential tables, HPC profiles, ML models, the warnings catalogue
+    and the decision sources."""
+
     core_version: str
     vocabulary_version: str
     codes: list[dict[str, object]]
@@ -433,17 +448,22 @@ _SETTING_META: dict[str, _SettingExtra] = {
         "structure_specific": True,
         "path": ("ordering", "applied"),
         "description": (
-            "Opt in to an antiferromagnetic ordering instead of the "
-            "ferromagnetic default ('fm' or unset), over the sites that carry "
-            "a local d or f moment: 'afm' applies the first candidate the "
-            "magnetic-orderings listing gives (the smallest cell, then the "
-            "most symmetric), 'afm-<n>' the listed candidate of that label; "
-            "records.magnetic names the criterion and the other candidates of "
-            "that size. A slab, wire or boxed molecule gets only candidates "
-            "that keep its vacuum vectors. Any value, 'fm' included, turns spin "
-            "polarization on unless spin_polarized is false, which ignores it "
-            "with a warning. 'afm' degrades to ferromagnetic with a warning if "
-            "there is no candidate; an 'afm-<n>' that is not listed is refused."
+            "Opt in to an antiferromagnetic or ferrimagnetic ordering instead "
+            "of the ferromagnetic default ('fm' or unset), over the sites that "
+            "carry a local d or f moment: 'afm' applies the first "
+            "antiferromagnetic candidate the magnetic-orderings listing gives "
+            "(the smallest cell, then the most symmetric), 'afm-<n>' or "
+            "'fim-<n>' the listed antiferromagnetic or ferrimagnetic candidate "
+            "of that label; records.magnetic names the criterion and the other "
+            "candidates of that kind and size. The candidates are those "
+            "spinforge's default search gives in cells up to twice the "
+            "primitive cell, at most 16 of each kind. A slab, wire or boxed "
+            "molecule gets only candidates that keep its vacuum vectors. Any "
+            "value, 'fm' included, turns spin polarization on unless "
+            "spin_polarized is false, which ignores it with a warning. 'afm' "
+            "degrades to ferromagnetic with a warning if there is no "
+            "antiferromagnetic candidate; a label that is not listed is "
+            "refused."
         ),
     },
     "moment_direction": {
@@ -588,8 +608,12 @@ _SETTING_META: dict[str, _SettingExtra] = {
         "description": (
             "Target k-point spacing along each periodic axis; axes the point "
             "group mixes share the larger count, and a vacuum axis always gets "
-            "one k-point. Heuristic default is 0.15 for metals or when "
-            "metallicity is unknown, 0.30 for a confirmed non-metal."
+            "one k-point. Default: the QRF95 k-point model's median, or for "
+            "the phonon tasks its lower interval end (q0.05, the denser mesh), "
+            "which carries no coverage guarantee, since the published model "
+            "records no calibration. Without that model, the heuristic default "
+            "is 0.15 for metals or when metallicity is unknown, 0.30 for a "
+            "confirmed non-metal."
         ),
     },
     "shift": {
@@ -1336,7 +1360,7 @@ def _tasks() -> list[dict[str, object]]:
             "name": "Density of states",
             "description": (
                 "scf, then a denser nscf pass, then dos.x -- three steps "
-                "sharing one prefix/outdir (v2 epic 9, #9). Unless set, the "
+                "sharing one prefix/outdir. Unless set, the "
                 "nscf step takes k_distance 0.10 and tetrahedra_opt "
                 "occupations from aiida-quantumespresso's pdos.yaml protocol."
             ),
@@ -1364,7 +1388,7 @@ def _tasks() -> list[dict[str, object]]:
             "name": "Ionic relaxation",
             "description": (
                 "One pw.x run, calculation='relax': scf plus BFGS/damped/FIRE "
-                "ionic-position optimization (v2 epic 10, #10)."
+                "ionic-position optimization."
             ),
             "codes": [_CODE],
             "step_count": 1,
@@ -1375,7 +1399,7 @@ def _tasks() -> list[dict[str, object]]:
             "name": "Variable-cell relaxation",
             "description": (
                 "One pw.x run, calculation='vc-relax': scf plus BFGS ionic "
-                "and cell relaxation together (v2 epic 10, #10)."
+                "and cell relaxation together."
             ),
             "codes": [_CODE],
             "step_count": 1,
@@ -1392,7 +1416,8 @@ def _tasks() -> list[dict[str, object]]:
                 "phonons are computed at the written geometry, so relax it "
                 "first or use relax-phonon. Unless set, the q-mesh takes "
                 "q_distance 0.3 from aiida-quantumespresso's ph protocol, and "
-                "the scf k-mesh is raised against it; the dispersion takes "
+                "the scf k-mesh, from QRF95's lower interval end, is raised "
+                "against it; the dispersion takes "
                 "k_path_distance 0.025 from its bands protocol."
             ),
             "codes": [_CODE],
@@ -1411,7 +1436,8 @@ def _tasks() -> list[dict[str, object]]:
                 "1e-4 from aiida-quantumespresso's pw protocol, the q-mesh "
                 "q_distance 0.3 from its ph protocol and the dispersion "
                 "k_path_distance 0.025 from its bands protocol, and the "
-                "relaxation's k-mesh is raised against the q-mesh."
+                "relaxation's k-mesh, from QRF95's lower interval end, is "
+                "raised against the q-mesh."
             ),
             "codes": [_CODE],
             "step_count": 5,
@@ -1431,7 +1457,8 @@ def _tasks() -> list[dict[str, object]]:
                 "aiida-quantumespresso's pw protocol, the q-mesh q_distance 0.3 "
                 "from its ph protocol and the dispersion k_path_distance 0.025 "
                 "from its bands protocol; the q-mesh, the relaxation's k-mesh, "
-                "raised against it, and the path are built on the input cell."
+                "from QRF95's lower interval end and raised against it, and the "
+                "path are built on the input cell."
             ),
             "codes": [_CODE],
             "step_count": 5,
@@ -1470,20 +1497,22 @@ def _models() -> list[dict[str, object]]:
     ]
 
 
-def capabilities() -> Capabilities:
-    """Everything the design doc's S4.2 shape lists. Cacheable in-process
-    per that section's own note ("static... only `models` needs to query
-    ml") -- callers needing a fresh read after installing a new
-    pseudopotential table or HPC profile file should call this again
-    rather than expect a long-lived cache here; this function itself
-    does no caching."""
+def capabilities(task: CalcTask | None = None) -> Capabilities:
+    """Everything the design doc's S4.2 shape lists, read fresh on every call
+    (installing a table or an HPC profile shows on the next call). Given
+    ``task``, ``codes``, ``tasks`` and ``settings`` keep only the entries for
+    that task; the other keys are whole."""
     return {
         "core_version": package_version("goldilocks-core"),
         "vocabulary_version": VOCABULARY_VERSION,
-        "codes": _codes(),
-        "tasks": _tasks(),
+        "codes": [code for code in _codes() if task is None or task in code["tasks"]],
+        "tasks": [entry for entry in _tasks() if task is None or entry["id"] == task],
         "facts": _facts(),
-        "settings": _settings(),
+        "settings": [
+            setting
+            for setting in _settings()
+            if task is None or task in setting["tasks"]
+        ],
         "pseudopotential_tables": _pseudopotential_tables(),
         "hpc_profiles": _hpc_profiles(),
         "models": _models(),

@@ -16,11 +16,15 @@ A call's function must be importable by module and name, and its arguments
 and result picklable. An exception it raises is re-raised in the caller, with
 the child's traceback as a note. A child exits when its caller does, however
 the caller ends: it reads its next call from a pipe only the caller writes
-to.
+to, or, while a call runs, within a second of the caller's exit (#315).
 
 A child can keep memory a call's native code allocated after the call
 returns, which only its exit releases: ``WorkerProcess.replace_when_idle``
 swaps in a fresh, warmed child once the worker is idle (#260).
+
+A ``WorkerProcess`` call can carry a time limit: past it the child is
+killed, the call raises ``WorkerTimedOut``, and the next call starts a new
+child (#315).
 """
 
 from __future__ import annotations
@@ -32,12 +36,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from multiprocessing import Pipe
 from multiprocessing.connection import Connection
 
-__all__ = ["WorkerDied", "WorkerProcess", "run_in_fresh_process"]
+__all__ = ["WorkerDied", "WorkerProcess", "WorkerTimedOut", "run_in_fresh_process"]
 
 _LOG = logging.getLogger(__name__)
 
@@ -58,13 +63,18 @@ class WorkerDied(RuntimeError):
     """The child process ended before answering a call."""
 
 
+class WorkerTimedOut(TimeoutError):
+    """The call ran past its time limit, and its child was killed."""
+
+
 class WorkerProcess:
     """One long-lived child process that runs calls one at a time.
 
     The child starts on the first call; concurrent callers wait for the call
     in progress. If the child dies, the call that finds out raises
     ``WorkerDied`` and the next call starts a new child. A caller interrupted
-    while waiting also discards the child."""
+    while waiting, or a call past its ``timeout_s``, also discards the
+    child."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -75,7 +85,13 @@ class WorkerProcess:
         """Calls started so far: a pending replacement acts only if no call
         has started since it was scheduled."""
 
-    def run[T](self, fn: Callable[..., T], /, *args: object) -> T:
+    def run[T](
+        self, fn: Callable[..., T], /, *args: object, timeout_s: float | None = None
+    ) -> T:
+        """``fn(*args)`` in the child. With ``timeout_s``, a call that has
+        not answered within that many seconds of being sent to the child (a
+        new child's start-up included, the wait for an earlier call not)
+        raises ``WorkerTimedOut`` and kills the child."""
         request = pickle.dumps((fn, args))
         self._calls += 1
         with self._lock:
@@ -87,7 +103,7 @@ class WorkerProcess:
             try:
                 if self._killed:  # killed while the child started
                     raise WorkerDied("worker process was killed")
-                reply = child.call(request)
+                reply = child.call(request, timeout_s)
             except BaseException:
                 child.kill()
                 raise
@@ -191,8 +207,12 @@ class _Child:
             reply_writer.close()
         self._send(pickle.dumps([os.path.abspath(entry) for entry in sys.path]))
 
-    def call(self, request: bytes) -> tuple[bool, object]:
+    def call(
+        self, request: bytes, timeout_s: float | None = None
+    ) -> tuple[bool, object]:
         self._send(request)
+        if timeout_s is not None and not self._replies.poll(timeout_s):
+            raise WorkerTimedOut(f"worker call ran past its {timeout_s:g} s limit")
         try:
             return self._replies.recv()
         except EOFError:
@@ -231,7 +251,10 @@ def _result[T](reply: tuple[bool, T | BaseException]) -> T:
 
 def _serve(requests: Connection, replies: Connection) -> None:
     """Child side: answer each request until the caller's end of the pipe
-    closes."""
+    closes, or exit when the caller does (``_exit_with_parent``)."""
+    threading.Thread(
+        target=_exit_with_parent, args=(os.getppid(),), daemon=True
+    ).start()
     while True:
         try:
             request = requests.recv_bytes()
@@ -247,3 +270,12 @@ def _serve(requests: Connection, replies: Connection) -> None:
             )
             reply = (False, error)
         replies.send(reply)
+
+
+def _exit_with_parent(parent: int) -> None:
+    """Exit the child once its parent ``parent`` has, checked every second:
+    a call in progress does not read the request pipe, so it would otherwise
+    run on, orphaned, until it returns (#315)."""
+    while os.getppid() == parent:
+        time.sleep(1.0)
+    os._exit(1)

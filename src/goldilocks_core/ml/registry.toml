@@ -6,7 +6,6 @@ target = "k_distance"
 feature_set = "qrf_comp_struct_soap_lattice_metal"
 licence = "CC-BY-4.0; see the pinned model card"
 citation = "Elena Patyukova et al., Automatic generation of input files with optimised k-point meshes for Quantum ESPRESSO self-consistent field single-point total energy calculations, Digital Discovery (2026), DOI 10.1039/D5DD00565E."
-interval_confidence = 0.90
 
 [defaults.kpoints.asset]
 id = "models/qrf-kpoints"
@@ -57,9 +56,6 @@ path = "MODEL_CARD.md"
 url = "https://data-collections.psdi.ac.uk/api/records/q3bye-wep37/files/README.md/content"
 checksum = "sha256:dfb84b550e06434721a89673b6fab25869ad291671508d0c12be2569b14f2806"
 size = 5753
-
-[defaults.kpoints.calibration]
-correction = -0.0016
 
 [defaults.kpoints.metallicity]
 name = "metallicity-goldilocks-CGCNN"

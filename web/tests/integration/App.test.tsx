@@ -9,7 +9,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { App } from "../../src/App";
+import { MantineProvider } from "@mantine/core";
+
+import { App, WorkbenchContent } from "../../src/App";
+import { workbenchTheme } from "../../src/theme";
 import type {
   ArchiveDownload,
   BlockingFinding,
@@ -355,7 +358,7 @@ describe("Goldilocks Workbench", () => {
     await openStructure(user, container);
     const card = await orderingsCard();
     await within(card).findByRole("checkbox", {
-      name: "Select afm-1 for download",
+      name: "Select afm-1 for Bundle",
     });
 
     await user.click(within(card).getByRole("button", { name: "Run mMACE" }));
@@ -392,7 +395,7 @@ describe("Goldilocks Workbench", () => {
     await openStructure(user, container);
     const card = await orderingsCard();
     await within(card).findByRole("checkbox", {
-      name: "Select afm-1 for download",
+      name: "Select afm-1 for Bundle",
     });
 
     await user.click(within(card).getByRole("button", { name: "Run mMACE" }));
@@ -423,7 +426,7 @@ describe("Goldilocks Workbench", () => {
   it("lists and bundles a replacement structure's own orderings when the old listing lands late", async () => {
     // #149: the listing of a structure replaced while it was in flight was
     // shown on the new structure's card, kept the new structure from being
-    // listed, and Download selected filed its candidates under the new name.
+    // listed, and downloading its orderings filed them under the new name.
     const user = userEvent.setup();
     let finishObsoleteListing: (value: MagneticOrderingsResult) => void = () =>
       undefined;
@@ -436,7 +439,7 @@ describe("Goldilocks Workbench", () => {
       Promise.resolve(inspection),
       Promise.resolve(inspection),
     ];
-    core.explainResults = [spinPolarizedReview(), spinPolarizedReview()];
+    core.explainResults = Array.from({ length: 4 }, spinPolarizedReview);
     core.magneticOrderingsResults = [
       obsoleteListing,
       Promise.resolve(orderingsListing(1, "fm", "afm-1")),
@@ -458,7 +461,7 @@ describe("Goldilocks Workbench", () => {
       structureFile("Fe.cif", "data_Fe"),
     );
     const afm = await within(await orderingsCard()).findByRole("checkbox", {
-      name: "Select afm-1 for download",
+      name: "Select afm-1 for Bundle",
     });
 
     expect(
@@ -473,39 +476,51 @@ describe("Goldilocks Workbench", () => {
     const card = await orderingsCard();
     expect(
       within(card).queryByRole("checkbox", {
-        name: "Select afm-2 for download",
+        name: "Select afm-2 for Bundle",
       }),
     ).not.toBeInTheDocument();
     expect(within(card).getAllByRole("row")).toHaveLength(3);
 
     await user.click(afm);
     await user.click(
-      within(card).getByRole("button", { name: "Download selected (1)" }),
+      within(card).getByRole("checkbox", { name: "Select fm for Bundle" }),
     );
+    const download = within(
+      screen.getByRole("region", { name: "Bundle" }),
+    ).getByRole("button", { name: "Download 2 orderings (.zip)" });
+    await waitFor(
+      () => {
+        expect(download).toBeEnabled();
+      },
+      { timeout: 3000 },
+    );
+    await user.click(download);
 
     await waitFor(() => {
       expect(saveArchive).toHaveBeenCalledOnce();
     });
-    const candidateRequests = core.archiveCalls.filter(
-      (request) => request.overrides?.magnetic_ordering !== undefined,
-    );
     expect(
-      candidateRequests.map((request) => [
-        request.structure_name,
-        request.structure_content,
-        request.overrides?.magnetic_ordering,
-      ]),
-    ).toEqual([["Fe.cif-afm-1", "data_Fe", "afm-1"]]);
+      core.archiveCalls
+        .filter((request) => request.structure_name !== "Fe.cif")
+        .map((request) => [
+          request.structure_name,
+          request.structure_content,
+          request.overrides?.magnetic_ordering,
+        ]),
+    ).toEqual([
+      ["Fe.cif-fm", "data_Fe", undefined],
+      ["Fe.cif-afm-1", "data_Fe", "afm-1"],
+    ]);
   });
 
-  it("keeps the ticked orderings after Download selected saves them", async () => {
-    // Download selected marks the listing busy and then idle again; only a
-    // new listing (another structure, a ranking) clears the selection.
+  it("keeps the ticked orderings after Bundle downloads them", async () => {
+    // The download marks the listing busy and then idle again; only another
+    // structure clears the ticks.
     const user = userEvent.setup();
     const saveArchive = vi.fn<(download: ArchiveDownload) => void>();
     const core = new CoreStub(Promise.resolve(capabilities));
     core.inspectionResults = [Promise.resolve(inspection)];
-    core.explainResults = [spinPolarizedReview()];
+    core.explainResults = [spinPolarizedReview(), spinPolarizedReview()];
     core.magneticOrderingsResults = [
       Promise.resolve(orderingsListing(2, "fm", "afm-1")),
     ];
@@ -513,21 +528,231 @@ describe("Goldilocks Workbench", () => {
     await openStructure(user, container);
     const card = await orderingsCard();
     const afm = await within(card).findByRole("checkbox", {
-      name: "Select afm-1 for download",
+      name: "Select afm-1 for Bundle",
+    });
+    const fm = within(card).getByRole("checkbox", {
+      name: "Select fm for Bundle",
     });
 
     await user.click(afm);
-    await user.click(
-      within(card).getByRole("button", { name: "Download selected (1)" }),
+    await user.click(fm);
+    const download = within(
+      screen.getByRole("region", { name: "Bundle" }),
+    ).getByRole("button", { name: "Download 2 orderings (.zip)" });
+    await waitFor(
+      () => {
+        expect(download).toBeEnabled();
+      },
+      { timeout: 3000 },
     );
+    await user.click(download);
 
     await waitFor(() => {
       expect(saveArchive).toHaveBeenCalledOnce();
     });
     expect(afm).toBeChecked();
+    expect(fm).toBeChecked();
+    expect(download).toBeEnabled();
+  });
+
+  it("offers the ticked orderings in Bundle's menu, fm while none is ticked, and downloads them all as one archive", async () => {
+    // #293: ticking an ordering, or its Recommended badge, read as if it
+    // changed what Bundle holds, while 04's own download saved the ticked
+    // orderings apart. Now the ticks are what Bundle offers: its menu picks
+    // the one it shows, and its Download saves them all.
+    const user = userEvent.setup();
+    const saveArchive = vi.fn<(download: ArchiveDownload) => void>();
+    const core = new CoreStub(Promise.resolve(magneticCapabilities()));
+    core.inspectionResults = [Promise.resolve(inspection)];
+    core.explainResults = Array.from({ length: 4 }, spinPolarizedReview);
+    core.magneticOrderingsResults = [Promise.resolve(rankedGdListing())];
+    const { container } = renderApp(core, saveArchive);
+    await openStructure(user, container);
+    const bundle = screen.getByRole("region", { name: "Bundle" });
+    const menu = await within(bundle).findByLabelText("Magnetic ordering");
+    const card = await orderingsCard();
+    const options = () =>
+      Array.from(
+        menu.querySelectorAll("option"),
+        (option) => option.textContent,
+      );
+
+    expect(menu).toHaveValue("fm");
+    expect(options()).toEqual(["fm — uploaded cell (10 atoms), default"]);
     expect(
-      within(card).getByRole("button", { name: "Download selected (1)" }),
-    ).toBeEnabled();
+      within(bundle).getByRole("button", { name: "Download (.zip)" }),
+    ).toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: /Download/ }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(card).getByRole("checkbox", { name: "Select afm-6 for Bundle" }),
+    );
+    expect(menu).toHaveValue("afm-6");
+    expect(options()).toEqual(["afm-6 (20 atoms) · recommended"]);
+    await user.click(
+      within(card).getByRole("checkbox", { name: "Select afm-1 for Bundle" }),
+    );
+    expect(menu).toHaveValue("afm-6");
+    expect(options()).toEqual([
+      "afm-1 (10 atoms)",
+      "afm-6 (20 atoms) · recommended",
+    ]);
+
+    await user.selectOptions(menu, "afm-1");
+
+    expect(menu).toHaveValue("afm-1");
+    await waitFor(
+      () => {
+        expect(core.explainCalls.at(-1)?.overrides).toEqual({
+          magnetic_ordering: "afm-1",
+        });
+      },
+      { timeout: 3000 },
+    );
+    const download = within(bundle).getByRole("button", {
+      name: "Download 2 orderings (.zip)",
+    });
+    await waitFor(
+      () => {
+        expect(download).toBeEnabled();
+      },
+      { timeout: 3000 },
+    );
+    await user.click(download);
+
+    await waitFor(() => {
+      expect(saveArchive).toHaveBeenCalledOnce();
+    });
+    expect(saveArchive.mock.calls[0]?.[0].filename).toBe(
+      "Si.cif-magnetic-orderings-scf_single_point.zip",
+    );
+    expect(
+      core.archiveCalls
+        .filter((request) => request.structure_name !== "Si.cif")
+        .map((request) => [
+          request.structure_name,
+          request.overrides?.magnetic_ordering,
+        ]),
+    ).toEqual([
+      ["Si.cif-afm-1", "afm-1"],
+      ["Si.cif-afm-6", "afm-6"],
+    ]);
+  });
+
+  it("sets starting magnetization back to automatic when Bundle switches ordering, and says so beforehand", async () => {
+    // #293: starting_magnetization is keyed by the current cell's sites, so
+    // switching Bundle to another ordering clears it, as a candidate
+    // generated from the listing has it.
+    const user = userEvent.setup();
+    const core = new CoreStub(Promise.resolve(magneticCapabilities()));
+    core.inspectionResults = [Promise.resolve(inspection)];
+    core.explainResults = Array.from({ length: 4 }, spinPolarizedReview);
+    core.magneticOrderingsResults = [Promise.resolve(rankedGdListing())];
+    const workspace = createWorkspace(core, vi.fn());
+    const { container } = render(
+      <WorkspaceProvider workspace={workspace}>
+        <App />
+      </WorkspaceProvider>,
+    );
+    await openStructure(user, container);
+    const bundle = screen.getByRole("region", { name: "Bundle" });
+    await within(bundle).findByLabelText("Magnetic ordering");
+    await act(async () => {
+      await workspace.dispatch({
+        type: "draft.patch",
+        overrides: { starting_magnetization: { Gd1: 0.5 } },
+      });
+    });
+    expect(
+      within(bundle).getByText(
+        "Choosing another ordering sets starting magnetization back to automatic.",
+      ),
+    ).toBeVisible();
+
+    await user.click(
+      within(await orderingsCard()).getByRole("checkbox", {
+        name: "Select afm-6 for Bundle",
+      }),
+    );
+
+    await waitFor(
+      () => {
+        expect(core.archiveCalls.at(-1)?.overrides).toEqual({
+          magnetic_ordering: "afm-6",
+        });
+      },
+      { timeout: 3000 },
+    );
+    expect(
+      within(bundle).queryByText(/sets starting magnetization back/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows in Bundle why its orderings could not be downloaded", async () => {
+    const user = userEvent.setup();
+    const saveArchive = vi.fn<(download: ArchiveDownload) => void>();
+    const core = new CoreStub(Promise.resolve(magneticCapabilities()));
+    core.inspectionResults = [Promise.resolve(inspection)];
+    core.explainResults = Array.from({ length: 2 }, spinPolarizedReview);
+    core.magneticOrderingsResults = [Promise.resolve(rankedGdListing())];
+    const { container } = renderApp(core, saveArchive);
+    await openStructure(user, container);
+    const card = await orderingsCard();
+    await user.click(
+      await within(card).findByRole("checkbox", {
+        name: "Select fm for Bundle",
+      }),
+    );
+    await user.click(
+      within(card).getByRole("checkbox", { name: "Select afm-6 for Bundle" }),
+    );
+    const bundle = screen.getByRole("region", { name: "Bundle" });
+    const download = within(bundle).getByRole("button", {
+      name: "Download 2 orderings (.zip)",
+    });
+    await waitFor(
+      () => {
+        expect(download).toBeEnabled();
+      },
+      { timeout: 3000 },
+    );
+    core.archiveResults = [
+      Promise.resolve(buildArchive()),
+      failing(new CoreFailure("advice_incomplete", "afm-6 is incomplete.")),
+    ];
+
+    await user.click(download);
+
+    expect(await within(bundle).findByRole("alert")).toHaveTextContent(
+      "afm-6 is incomplete.",
+    );
+    expect(saveArchive).not.toHaveBeenCalled();
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("has no ordering menu in Bundle for a run without spin polarization", async () => {
+    // #293: nothing is listed for a spin-unpolarized run, so there is no
+    // ordering to choose.
+    const core = new CoreStub(Promise.resolve(magneticCapabilities()));
+    core.inspectionResults = [Promise.resolve(inspection)];
+    core.explainResults = [
+      Promise.resolve(
+        magneticReview({ isMagnetic: "magnetic", spinPolarized: false }),
+      ),
+    ];
+    const { container } = renderApp(core);
+    await openStructure(userEvent.setup(), container);
+    // The review has landed once Download appears.
+    await screen.findByRole("button", { name: "Download (.zip)" });
+
+    expect(core.magneticOrderingsCalls).toEqual([]);
+    expect(
+      within(screen.getByRole("region", { name: "Bundle" })).queryByLabelText(
+        "Magnetic ordering",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps a failed listing's error on its card and lists again only on Retry", async () => {
@@ -578,7 +803,7 @@ describe("Goldilocks Workbench", () => {
 
     expect(
       await within(card).findByRole("checkbox", {
-        name: "Select afm-1 for download",
+        name: "Select afm-1 for Bundle",
       }),
     ).toBeInTheDocument();
     expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
@@ -1899,6 +2124,52 @@ describe("Goldilocks Workbench", () => {
     expect(screen.queryByText("Relax")).not.toBeInTheDocument();
   });
 
+  it("opens a structure the embedding host offers, as an opened file, and shows it selected", async () => {
+    // #306: goldilocks-agent's full-page Workbench passes the chat's
+    // structures; choosing one inspects it like an uploaded file.
+    const user = userEvent.setup();
+    const core = new CoreStub(Promise.resolve(capabilities));
+    core.inspectionResults = [Promise.resolve(inspection)];
+    render(
+      <MantineProvider theme={workbenchTheme} env="test">
+        <WorkspaceProvider workspace={createWorkspace(core, vi.fn())}>
+          <WorkbenchContent
+            structureChoices={{
+              label: "From this chat",
+              items: [{ name: "Si.cif", content: "data_Si" }],
+            }}
+          />
+        </WorkspaceProvider>
+      </MantineProvider>,
+    );
+    const select = await screen.findByRole<HTMLSelectElement>("combobox", {
+      name: "From this chat",
+    });
+    expect(
+      screen.getByRole("option", { name: "Choose a structure" }),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(select, "Si.cif");
+
+    expect(await screen.findByText("1 site · parsed")).toBeInTheDocument();
+    expect(core.inspectedInputs).toEqual([
+      {
+        structure_content: "data_Si",
+        structure_name: "Si.cif",
+        structure_format: "cif",
+      },
+    ]);
+    expect(select.selectedOptions[0]?.text).toBe("Si.cif");
+  });
+
+  it("offers no host structures in the standalone app", async () => {
+    renderApp(new CoreStub(Promise.resolve(capabilities)));
+    await screen.findByRole("button", { name: "Browse files" });
+    expect(
+      screen.queryByRole("option", { name: "Choose a structure" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("reveals relax-only settings once the relax task is selected", async () => {
     const user = userEvent.setup();
     const core = new CoreStub(Promise.resolve(capabilities));
@@ -2293,6 +2564,21 @@ function orderingsListing(
       overrides: { magnetic_ordering: label },
     })),
     warnings: [],
+  };
+}
+
+/** Gd(CuSi)2's listing after a ranking, cut to three candidates: fm and
+ * afm-1 on the 10-atom uploaded cell, and afm-6, recommended, on 20. */
+function rankedGdListing(): MagneticOrderingsResult {
+  const listing = orderingsListing(10, "fm", "afm-1", "afm-6");
+  return {
+    ...listing,
+    ranked: true,
+    candidates: listing.candidates.map((candidate) =>
+      candidate.label === "afm-6"
+        ? { ...candidate, natoms: 20, is_recommended: true }
+        : candidate,
+    ),
   };
 }
 

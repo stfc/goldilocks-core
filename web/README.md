@@ -64,7 +64,7 @@ docker run --rm --publish 127.0.0.1:8000:8000 goldilocks-core
 ```
 
 Open **http://127.0.0.1:8000**. The image includes the frontend and the runtime
-assets. See [HTTP security](../docs/cli.md#http-security) before exposing it
+assets. See [Security](../docs/agents.md#security) before exposing it
 beyond localhost.
 
 ## Development

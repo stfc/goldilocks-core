@@ -2,7 +2,7 @@
 
 Use these canonical patterns before reading implementation files.
 
-## Inspect a Structure Source
+## Inspect a structure
 
 ```python
 from goldilocks_core.inputs.structure import PathStructureSource, normalize_structure
@@ -110,8 +110,8 @@ uv run goldilocks run structure.cif --hpc scarf --set 'k_grid=[4,4,4]' --out run
 
 ## Read only the records you need
 
-`Advice`/`DosAdvice`/`BandAdvice`/`PhononAdvice` always compute every field;
-there is no partial-record selection in v2 -- filter the dict
+`Advice`/`DosAdvice`/`BandAdvice`/`RelaxAdvice`/`PhononAdvice` always compute
+every field; there is no partial-record selection -- filter the dict
 `advice.records()` returns instead:
 
 ```python
@@ -127,16 +127,20 @@ partial selection either):
 uv run goldilocks explain structure.cif --hpc scarf --json
 ```
 
-## Use a local pseudopotential root
+## Pin a pseudopotential table
 
 ```bash
-uv run goldilocks run structure.cif --hpc scarf --set pseudo_table_id=my-local-table --out run-dir
+uv run goldilocks assets install sssp-pbesol-efficiency-sr
+uv run goldilocks run structure.cif --hpc scarf --set pseudo_table_id=sssp-pbesol-efficiency-sr --out run-dir
 ```
 
-The registered table's metadata must identify the real licence file and
-citation before Core can publish local UPFs. Never invent missing cutoffs
-or redistribution terms. See [Pseudopotentials](../../../../docs/pseudopotentials.md)
-for how local tables are registered.
+`capabilities` lists the registered tables (`pseudopotential_tables`).
+Unpinned, selection takes an `efficiency` table matching the functional and
+the relativistic treatment spin-orbit coupling asks for, PseudoDojo before
+SSSP, and SSSP for lanthanides and actinides. A pinned table that does not
+match the functional, the relativistic treatment or the elements is refused
+with the reason, and so is every `precision` table. Own UPF files are not
+supported. See [Pseudopotentials](../../../../docs/pseudopotentials.md).
 
 ## Generate a multi-step task (DOS)
 
@@ -182,7 +186,9 @@ if band_report.ok:
 
 k_path = band_advice.records()["k_path"]
 if isinstance(k_path, Resolved):
-    print(k_path.value.lattice_type, k_path.value.n_kpoints, k_path.value.primitive_cells)
+    print(
+        k_path.value.lattice_type, k_path.value.n_kpoints, k_path.value.primitive_cells
+    )
 ```
 
 The steps are `scf`, `bands` (`pw.x` with `calculation='bands'` on a
@@ -285,12 +291,22 @@ without a `goldilocks:` line when they fail: read their output
 ```bash
 uv sync --all-extras
 uv run goldilocks serve http --host 127.0.0.1 --port 8000
-uv run goldilocks serve mcp
+uv run goldilocks serve mcp --publish-root /absolute/path/to/runs
+uv run goldilocks serve mcp --transport streamable-http --port 8001
 ```
 
 The CLI's `run`/`explain` commands and HTTP and MCP, which share
 `server/_handlers.py`, look each task's functions up in
 `service.TASK_PHASES` -- same `RunOverrides`/`CalcTask` validation, same
-tri-state records and warnings shape, same eight tasks. HTTP and MCP accept
-inline structure content; neither accepts filesystem paths, since a server
-process should not read from the caller's local disk.
+tri-state records and warnings shape, same eight tasks. HTTP and MCP take
+the structure as file text (`structure_content`), never a path, and never
+install assets.
+
+`POST /run` writes nothing on the server: it returns the summary or, with
+`"respond_with": "archive"`, the bundle as a ZIP. The MCP `run` tool writes
+nothing unless the server was started with `--publish-root`, an existing
+directory; a call with a new `bundle_name` then publishes the bundle there
+and returns its `path`, and an existing name fails with kind
+`bundle_exists`. Streamable HTTP serves MCP at `http://127.0.0.1:8001/mcp`
+without authentication. `GET /openapi.json` is the HTTP contract; each MCP
+tool publishes its input and output schemas.

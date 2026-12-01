@@ -35,6 +35,7 @@ from goldilocks_core.service import (
     SystemOverrides,
 )
 from goldilocks_core.set_overrides import build_overrides
+from goldilocks_core.types import CodeName
 
 _ALL_TASKS = [
     "scf_single_point",
@@ -147,7 +148,7 @@ class TestTopLevelShape:
     def test_vocabulary_version_is_the_module_constant(self) -> None:
         """'4': the band task's path record, bands_k_path, was renamed
         k_path (#215)."""
-        assert capabilities()["vocabulary_version"] == VOCABULARY_VERSION == "5"
+        assert capabilities()["vocabulary_version"] == VOCABULARY_VERSION == "6"
 
     def test_sources_is_the_closed_priority_order(self) -> None:
         assert (
@@ -286,6 +287,29 @@ class TestTopLevelShape:
                 level,
                 category,
             ), code
+
+    def test_a_task_keeps_its_own_settings_and_every_task_keeps_them_all(
+        self,
+    ) -> None:
+        """``capabilities(task)`` narrows ``tasks``, ``codes`` and ``settings``
+        without losing any setting across the tasks (#299)."""
+        full = capabilities()
+        union: set[str] = set()
+        for task in _ALL_TASKS:
+            narrowed = capabilities(task)
+            assert [entry["id"] for entry in narrowed["tasks"]] == [task]
+            assert all(task in setting["tasks"] for setting in narrowed["settings"])
+            assert narrowed["facts"] == full["facts"]
+            union |= {setting["key"] for setting in narrowed["settings"]}
+
+        assert union == {setting["key"] for setting in full["settings"]}
+
+    def test_codes_match_what_requests_accept(self) -> None:
+        """A request's ``code`` is ``types.CodeName``; capabilities must
+        offer exactly those codes (#299)."""
+        offered = [code["id"] for code in capabilities()["codes"]]
+
+        assert offered == list(typing.get_args(CodeName))
 
     def test_codes_and_tasks_reflect_only_what_actually_runs(self) -> None:
         """v2 epic 9 (#9, #28): ``dos`` joined ``scf_single_point`` once

@@ -135,7 +135,7 @@ def test_explains_during_a_ranking_match_sequential_ones(
     monkeypatch.setattr(
         magnetic_orderings_module,
         "enumerate_magnetic_orderings",
-        lambda structure, moments: (candidates, None),
+        lambda structure, moments: (candidates, ()),
     )
     predict_module._model.cache_clear()
 

@@ -1,6 +1,6 @@
 ---
 name: write-docs
-description: Write or update goldilocks-core documentation. Use when changing README, docs/architecture.md, API examples, CLI docs, package layout docs, or Mermaid diagrams.
+description: Write or update goldilocks-core documentation. Use when changing README, the user docs under docs/, docs/architecture.md, API examples, CLI docs, or package layout docs.
 ---
 
 # Write Docs
@@ -16,12 +16,22 @@ Use this skill for project documentation changes.
 
 ## Files
 
-Primary docs:
+The site is `docs/` built by MkDocs; `mkdocs.yml` holds the nav. Each fact
+lives on one page, and other pages link to it:
 
-- `README.md` — user-facing summary, install, quick start, Python API, current CLI, development commands.
-- `docs/architecture.md` — module ownership, pipeline boundaries, data contracts, extension points.
+- `README.md` — what Goldilocks is, install, a first input, the Workbench,
+  where to go next. Shown on PyPI, so every link is an absolute URL
+  (`https://stfc.github.io/goldilocks-core/...` or
+  `https://github.com/stfc/goldilocks-core/...`).
+- `docs/science.md` — how each setting is chosen, one topic per section.
+- `docs/conventions.md` — defaults and override precedence.
+- `docs/cli.md` — commands and flags.
+- `docs/agents.md` — MCP and HTTP serving, host configs, the error envelope,
+  ranking jobs, the published OpenAPI.
+- `docs/pseudopotentials.md` — tables, installation, licences and citations.
+- `docs/architecture.md` — module ownership, pipeline boundaries, data
+  contracts, implementation details.
 - `AGENTS.md` — durable project rules for future agents.
-- `docs/pseudopotentials.md` — table installation, storage, provider normalization, licensing, and citation.
 
 ## Workflow
 
@@ -29,70 +39,88 @@ Primary docs:
 
    ```bash
    find src/goldilocks_core -maxdepth 2 -type f | sort
-   rg "project.scripts|goldilocks-" pyproject.toml
-   rg "def |class " src/goldilocks_core tests
+   uv run goldilocks --help
+   uv run goldilocks capabilities --json
+   rg "def |class " src/goldilocks_core
    ```
 
 2. State what is implemented and what is not.
 
-   Required distinctions:
-
-   - `Service` implements Capabilities, Structure Inspection, and Compute.
-   - `compute(ComputeRequest)` is the short-lived Python convenience.
-   - `recommend` and `generate` are Preset IDs, not operations.
-   - The unified `goldilocks` CLI implements `capabilities`, `inspect`,
-     `compute`, `serve`, `examples`, and explicit `assets` lifecycle commands.
-   - Optional `[http]` and `[mcp]` transports expose the same three scientific
-     operations over one process-owned Service.
-   - One publisher creates complete Ready-to-run Output directories and ZIPs.
-   - Workbench is a stateless browser client of ordinary Core HTTP.
-   - DFT execution, AiiDA, authentication, sessions, and saved Workspaces are
+   - `goldilocks_core.service` is a package of plain functions. Each task has
+     `advise`, `check`, `generate`, `render_submission` and `to_bundle_input`;
+     `service.TASK_PHASES` holds them by task.
+   - Quantum ESPRESSO is the only code; there are eight tasks.
+   - The `goldilocks` CLI has `run`, `explain`, `inspect`, `settings`,
+     `capabilities`, `models`, `assets`, `examples`, `serve` and
+     `magnetic-orderings`.
+   - The optional `[http]` and `[mcp]` extras serve the same operations
+     through `server/_handlers.py`: HTTP routes and five MCP tools, over stdio
+     or streamable HTTP.
+   - `bundle.publish` writes a complete input directory or ZIP.
+   - The Workbench is a stateless browser client of the HTTP API.
+   - DFT execution, AiiDA, authentication, sessions, and saved workspaces are
      out of scope.
 
-3. Keep stage language consistent.
+3. Keep pipeline language consistent.
 
    ```text
-   Load -> Analyze -> Advise
-   Load -> Kmesh
-   Load + Advice -> Select
-   Load + Advice + Select + Kmesh -> Generate
-   Analysis + Advice + Kmesh + Select + Generate -> DFT Input Data
+   normalize_structure -> advise -> check -> generate -> render_submission -> to_bundle_input -> publish
    ```
 
 4. Keep package ownership consistent.
 
    ```text
-   service/              -> orchestration: advise()/check()/generate()
-   advisors/             -> provenance-backed recommendations
-   analysis/             -> structure facts
-   kmesh.py              -> k-point mesh resolution
-   inputs/structure.py   -> Structure Source normalization and Inspection
+   inputs/structure.py   -> structure loading and inspection
    inputs/hpc.py         -> HPC cluster profile schema and loader
+   analysis/             -> structure facts
+   advisors/             -> provenance-backed decisions, one record each
+   kmesh.py              -> k-point mesh ladder and conversion
+   service/              -> orchestration: advise()/check()/generate()
+   checks.py             -> the gate that refuses incomplete requests
+   generation/           -> Quantum ESPRESSO rendering
+   submission/           -> SLURM script
    bundle.py             -> one directory/ZIP output layout
    capabilities.py       -> coherent catalog snapshot
+   assets/, ml/          -> runtime assets and model predictions
+   cli/                  -> the goldilocks command
    server/http.py        -> optional HTTP adapter
-   server/mcp.py         -> optional local stdio MCP adapter
-   web/                  -> browser Workspace and generated HTTP types
-   generation/           -> target-code rendering
+   server/mcp.py         -> optional MCP adapter (stdio or streamable HTTP)
+   web/                  -> Workbench and generated HTTP types
    ```
 
-5. Validate Mermaid diagrams before embedding.
-
-   Write each diagram to a temporary `.mmd` file, then run:
+5. Run checks before committing.
 
    ```bash
-   /home/sigil/.pi/agent/skills/mermaid/tools/validate.sh /tmp/diagram.mmd
+   uv run poe check
+   uv run mkdocs build --strict
    ```
 
-   Use `flowchart` for new diagrams. Use `<br/>` for line breaks inside labels.
+   `tests/unit/test_docs_examples.py` checks links, fenced blocks, and the
+   inline code spans that name commands, routes and MCP tools.
 
-6. Run checks before committing.
+## Page rules
 
-   ```bash
-   uv run ruff check src tests
-   uv run ruff format --check src tests
-   uv run pytest -q
-   ```
+- Every recommendation topic uses one template:
+  1. **Default:** what Goldilocks does, in one paragraph.
+  2. **What you can change:** a table of setting → effect.
+  3. **Messages:** a table of warning code → meaning → what to do.
+- At most one example per rule. Edge cases stay in the tests.
+- Do not list record fields one by one; the JSON output describes them.
+- Implementation details go to `docs/architecture.md`.
+- Each fact lives on one page; other pages link to it.
+- README links are absolute URLs, so they work on PyPI.
+
+## Inline code the drift test reads
+
+- A command is a span that starts with `goldilocks`, e.g.
+  `goldilocks run STRUCTURE --task band`. Subcommands and flags must exist,
+  and a flag goes after the command that takes it. Write placeholders as
+  `<name>` or in capitals, and one flag spelling per span.
+- An HTTP route is a span with its method, e.g. `POST /explain`. A bare path
+  is not checked.
+- An MCP tool is a span right before "tool" in a paragraph that mentions MCP
+  ("the MCP `explain` tool"), a list after "MCP tools:", or the first column
+  of a table headed "Tool".
 
 ## Style
 
@@ -101,22 +129,22 @@ Primary docs:
 - Context check every sentence and section. If a phrase refers to an earlier
   design, an unnamed asset, or a failure the reader has not met, introduce the
   subject first or remove the phrase.
-- Example: write `Period-5 elements can need SOC consideration`, not `This
-  replaced the earlier Z >= 57 rule`.
+- Example: write `Heavy p-, d- and f-block elements can need SOC`, not `This
+  replaced the earlier row >= 5 rule`.
 - Example: name each asset that the user must install. Do not write `the other
   two assets` unless the preceding text names them.
-- Keep user guides about user tasks. Put implementation guarantees and module
-  design in `docs/architecture.md`.
-- Be terse. Use short sections and examples.
+- Keep user guides about user tasks.
+- Be terse. Use short sections.
 - Use one-line shell commands. Do not use `\` line continuations.
 - Avoid roadmap promises in user-facing docs.
 - If something is future work, say `not implemented yet`.
 - Do not use flowery language.
+- `mkdocs.yml` enables no Mermaid; use a `text` block for a pipeline.
 
 ## Common mistakes
 
 - Documenting planned CLI commands as current commands.
-- Reintroducing old `goldilocks_core.shared` imports.
+- Repo-relative links in README.md.
+- Repeating a fact on a second page instead of linking to it.
 - Mixing structure loading and structure analysis ownership.
 - Adding compatibility aliases or migration paths without explicit request.
-- Embedding unvalidated Mermaid diagrams.

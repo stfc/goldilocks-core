@@ -38,7 +38,7 @@ from goldilocks_core.set_overrides import (
     config_assignments,
     parse_set_flags,
 )
-from goldilocks_core.types import CalcTask
+from goldilocks_core.types import CalcTask, CodeName
 
 
 def add_run_arguments(parser: argparse.ArgumentParser) -> None:
@@ -46,7 +46,10 @@ def add_run_arguments(parser: argparse.ArgumentParser) -> None:
     only has 7 flags")."""
     parser.add_argument("structure", help="Path to the input structure file.")
     parser.add_argument(
-        "--code", default="quantum_espresso", help="Code to generate input for."
+        "--code",
+        default="quantum_espresso",
+        choices=get_args(CodeName),
+        help="Code to generate input for.",
     )
     parser.add_argument(
         "--task",

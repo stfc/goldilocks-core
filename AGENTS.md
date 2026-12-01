@@ -49,9 +49,8 @@ Issues, PR descriptions, milestones, epics, labels, and the roadmap are the proj
 - **Run `catchup` at the start of every session.**
 - Never push or merge directly to `main` — all changes arrive through PRs.
 - Every PR must close an issue (`Closes #N`).
-- **PR descriptions are written by a human, always.**
 - Never edit or delete GitHub text authored by someone else (issue bodies, PR descriptions, comments, reviews). Add new information as a comment. An agent may edit its own GitHub text only when explicitly asked or when maintaining a plan it created.
-- Any GitHub issue, issue comment, or review comment written by an agent must include `Written by an agent on behalf of <user>.` PR descriptions are never agent-written.
+- Any GitHub issue, issue comment, PR description, or review comment written by an agent must include `Written by an agent on behalf of <user>.`
 - Use `uv`, not `pip`.
 
 ## Issue hygiene

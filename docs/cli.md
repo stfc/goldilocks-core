@@ -123,7 +123,7 @@ goldilocks run my_structure.cif --set magnetic_ordering=afm-2 --out my-afm2
 ```
 
 The first command lists `fm` and the antiferromagnetic (`afm-<n>`) and
-ferrimagnetic (`fim-<n>`) candidates. `--rank-with-mmace` ranks them by
+ferrimagnetic (`fim-<n>`) candidates, at most 16 of each kind. `--rank-with-mmace` ranks them by
 mMACE energy; without mMACE it lists them unranked, with a warning. Each
 candidate's `overrides` generate it. See
 [Magnetism](science.md#magnetic-orderings).

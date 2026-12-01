@@ -330,7 +330,7 @@ def test_a_ranked_listing_with_a_non_finite_energy_is_strict_json(
         "enumerate_magnetic_orderings",
         lambda structure, moments: (
             (("fm", structure), ("afm-1", _BCC_IRON_AFM)),
-            None,
+            (),
         ),
     )
 
@@ -710,7 +710,7 @@ def test_a_ranking_process_that_dies_fails_the_listing(
         "enumerate_magnetic_orderings",
         lambda structure, moments: (
             (("fm", structure), ("afm-1", _BCC_IRON_AFM)),
-            None,
+            (),
         ),
     )
 

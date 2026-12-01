@@ -65,6 +65,7 @@ from goldilocks_core.analysis.geometry import slab_geometry, slab_layers, vacuum
 from goldilocks_core.analysis.symmetry import symmetry
 from goldilocks_core.assets.pseudopotentials.importers import sssp_preparer
 from goldilocks_core.assets.store import AssetStore
+from goldilocks_core.examples.structures import structure as example_structure
 from goldilocks_core.inputs.hpc import Hardware, HpcProfile, Partition
 from goldilocks_core.service import (
     Advice,
@@ -525,7 +526,8 @@ def olivine_store(tmp_path, monkeypatch) -> AssetStore:
 
 def test_afm_orders_the_four_fe_of_olivine_lifepo4(olivine_store: AssetStore) -> None:
     """#171: a ceiling on all 28 sites kept LiFePO4 ferromagnetic and listed
-    only 'fm', though pymatgen enumerates its 4 Fe in about a second."""
+    only 'fm', though pymatgen enumerates its 4 Fe in about a second. Of its
+    17 antiferromagnetic orderings, 16 are listed (#315)."""
     olivine = _olivine_lifepo4()
 
     listing = list_magnetic_orderings(olivine)
@@ -539,9 +541,9 @@ def test_afm_orders_the_four_fe_of_olivine_lifepo4(olivine_store: AssetStore) ->
     )
 
     labels = [candidate.label for candidate in listing.candidates]
-    assert labels[0] == "fm"
-    assert len(labels) > 1
-    assert listing.warnings == ()
+    assert labels == ["fm", *(f"afm-{n}" for n in range(1, 17))]
+    [capped] = listing.warnings
+    assert capped.message.startswith("candidates left out: 1 antiferromagnetic;")
     magnetic = advice.system.magnetic.value
     assert magnetic.ordering == OrderingRecord(
         requested="afm",
@@ -608,6 +610,39 @@ def test_an_afm_request_writes_an_afm_deck_for_a_non_magnetic_classification(
     assert float(_keyword(content, "starting_magnetization(2)")) == pytest.approx(
         -5.0 / 14.0
     )
+
+
+@pytest.fixture
+def iron_store(tmp_path, monkeypatch) -> AssetStore:
+    spec, registry_table = sssp_fixture_table_spec(tmp_path / "sources", {"Fe": 16.0})
+    monkeypatch.setattr(
+        "goldilocks_core.service._pseudo.load_tables",
+        lambda *a, **kw: {registry_table.id: registry_table},
+    )
+    installed = AssetStore(tmp_path / "store")
+    installed.install(spec, sssp_preparer(registry_table))
+    return installed
+
+
+def test_bcc_iron_s_afm_cell_is_written_cubic_with_the_ferromagnetic_mesh(
+    iron_store: AssetStore,
+) -> None:
+    """#315: the bundled bcc Fe's afm-1, corner up and centre down, was
+    written in a skewed basis of its simple cubic cell (2.79, 2.79, 4.83 A),
+    which raised the mesh of the uploaded cubic cell from 0.3.3's 9x9x9 to
+    12x12x12 and n_irr_k from 35 to 84 with SSSP. The written cell is
+    reduced again: cubic, with the mesh and k-points of the uploaded cell."""
+    iron = Structure.from_file(example_structure("Fe_bcc.cif"))
+    (fm,), _fm_inputs = _run("scf", iron, {"magnetic_ordering": "fm"}, iron_store)
+    (afm,), (content,) = _run("scf", iron, {"magnetic_ordering": "afm"}, iron_store)
+
+    assert afm.system.magnetic.value.ordering.applied == "afm-1"
+    cell = np.array(
+        [row.split() for row in _card(content, "CELL_PARAMETERS")], dtype=float
+    )
+    assert cell @ cell.T == pytest.approx(2.867**2 * np.eye(3), abs=1e-6)
+    assert _counts(afm)["k_points"] == _counts(fm)["k_points"]
+    assert _counts(afm)["n_irr_k"] == _counts(fm)["n_irr_k"]
 
 
 @pytest.mark.parametrize(

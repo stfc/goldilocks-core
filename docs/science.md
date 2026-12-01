@@ -227,8 +227,10 @@ This lists `fm` and the candidate orderings of the sites that carry a moment:
   symmetry makes cancel, such as Fe up and Co down in FeCo.
 
 Candidates come from spinforge (Nomoto, Shinohara, Watanabe and Arita, Phys.
-Rev. X 16, 041052 (2026)). They fit in at most twice the primitive cell, and
-are numbered smallest cell first, then most symmetric. `--rank-with-mmace`
+Rev. X 16, 041052 (2026)), with its default search. They fit in at most twice
+the primitive cell, and are numbered smallest cell first, then most
+symmetric. The default search can miss an ordering in that range: bcc Fe's
+2-atom N-point antiferromagnet, for example. `--rank-with-mmace`
 ranks them by mMACE energy and marks the lowest; it is a guide, not a DFT
 result.
 
@@ -244,8 +246,14 @@ goldilocks run my_structure.cif --set magnetic_ordering=afm-2 --out my-afm2
 - An ordering can need a larger cell than yours. NiO's 2-atom primitive cell
   becomes the 4-atom AFM-II cell, and the input is written for that cell.
 - A slab, wire or molecule only gets orderings that keep its vacuum.
-- With more than 8 moment-bearing sites in the primitive cell, only `fm` is
-  listed, and `afm` keeps the ferromagnetic start with a warning.
+- At most 16 candidates of each kind are listed, smallest cells first, with a
+  warning naming how many were left out. A label past them is refused.
+- Some searches are too large to run: more than 8 moment-bearing sites in the
+  primitive cell, more than 2000 ways to place the moments, or a search that
+  runs past 30 s. Then only `fm` is listed, and `afm` keeps the ferromagnetic
+  start, with a warning giving the reason.
+- Each structure's candidates are kept after the first listing, so listing
+  it again, or generating one of its orderings, does not search again.
 - A compensated ordering on an insulator runs on fixed occupations with
   `tot_magnetization = 0`, except in the `band` task (see [Band
   structure](#band-structure)).
@@ -267,7 +275,8 @@ vector.
 | `magnetic.magnetism_unknown_defaulted_spin_polarized` | Neither the classifier nor the rule could decide, so the run is spin-polarized. | Set `spin_polarized` if you know better. |
 | `magnetic.spin_polarized_for_hubbard_open_shell` | A Hubbard U acts on an odd d or f count, so the run is spin-polarized. | Nothing, unless you set `spin_polarized=false` on purpose. |
 | `magnetic.afm_ordering_applied`, `magnetic.fim_ordering_applied` | An ordering was applied. The notice names it and the other candidates of the same size. | Compare with the other candidates. |
-| `magnetic.afm_ordering_unavailable` | `afm` was asked for, but no ordering could be produced; the start stays ferromagnetic. | Read the reason in the warning. |
+| `magnetic.afm_ordering_unavailable` | `afm` was asked for, but no ordering could be produced, or the search was too large; the start stays ferromagnetic. | Read the reason in the warning. For a too-large search, upload a smaller or more symmetric cell, or set `starting_magnetization` per site label yourself. |
+| `magnetic.ordering_candidates_capped` | More candidates exist than the 16 listed for a kind; the warning says how many were left out. | Choose among the listed ones, or set `starting_magnetization` per site label for an ordering not listed. |
 | `magnetic.afm_no_open_shell_sites` | No site carries a d or f moment, so there is nothing to order. | Upload a cell whose site labels separate the sublattices and set `starting_magnetization` per label. |
 | `magnetic.ordering_ignored_spin_polarized_false`, `magnetic.magnetization_ignored_spin_polarized_false` | You set an ordering or a moment, and also `spin_polarized=false`. They are ignored. | Drop one of them. |
 | `magnetic.soc_suggested` | Heavy elements are present; spin-orbit coupling may matter. | Decide for your property. The notice names the table Goldilocks would use. |

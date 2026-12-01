@@ -27,7 +27,10 @@ from goldilocks_core.advisors.magnetic_config import (
     magnetic_cell,
     magnetic_config,
 )
-from goldilocks_core.advisors.magnetic_enumeration import EnumeratedOrdering
+from goldilocks_core.advisors.magnetic_enumeration import (
+    EnumeratedOrdering,
+    NotEnumerated,
+)
 from goldilocks_core.analysis.geometry import slab_geometry, slab_layers, vacuum_axes
 from goldilocks_core.analysis.is_magnetic import is_magnetic
 from goldilocks_core.analysis.local_moments import local_moments
@@ -1116,7 +1119,7 @@ def test_spinel_s_orderings_are_ferrimagnetic_and_not_compensated() -> None:
     is listed as fim-1, none as afm-<n>, and applied it is not compensated.
     Every NiO candidate is."""
     spinel = _spinel_fe3o4()
-    candidates, warning = enumerate_magnetic_orderings(spinel, local_moments(spinel))
+    candidates, (warning,) = enumerate_magnetic_orderings(spinel, local_moments(spinel))
     labels = [label for label, _cell in candidates]
 
     ferrimagnet = magnetic_decision(
@@ -1129,8 +1132,10 @@ def test_spinel_s_orderings_are_ferrimagnetic_and_not_compensated() -> None:
     ).value
 
     assert labels == ["fm", "fim-1"]
-    assert warning.message == (
-        "no antiferromagnetic ordering was found; kept ferromagnetic order."
+    assert (warning.level, warning.message) == (
+        "info",
+        "no antiferromagnetic ordering was found; listed fm and the "
+        "ferrimagnetic fim-1.",
     )
     assert len(ferrimagnet.cell) == 14
     assert ferrimagnet.ordering.applied == "fim-1"
@@ -1237,7 +1242,7 @@ def test_afm_labels_follow_a_canonical_order_not_the_enumerator_s(
             "enumerate_orderings",
             _enumerating(*((candidate, "afm") for candidate in order)),
         )
-        candidates, _warning = enumerate_magnetic_orderings(
+        candidates, _warnings = enumerate_magnetic_orderings(
             _ROCK_SALT_NIO, local_moments(_ROCK_SALT_NIO)
         )
         listings.append(
@@ -1771,58 +1776,78 @@ def _feo_supercell(scaling: tuple[int, int, int], *, displaced: bool) -> Structu
     return supercell
 
 
-@pytest.mark.parametrize(
-    ("scaling", "displaced"),
-    [((3, 3, 3), False), ((2, 2, 2), True)],
-    ids=["27-Fe-supercell-of-a-1-Fe-cell", "8-Fe-primitive-cell"],
-)
-def test_afm_enumerates_up_to_eight_magnetic_sites_in_the_primitive_cell(
-    monkeypatch, scaling: tuple[int, int, int], displaced: bool
-) -> None:
-    """#171: what the enumeration orders is the sublattice sites of the primitive
-    cell, not every atom of the uploaded one."""
-    enumerated: list[Structure] = []
-
-    def enumerate_orderings(structure: Structure, *_args, **_kwargs):
-        enumerated.append(structure)
-        return ()
-
-    monkeypatch.setattr(
-        magnetic_config_module, "enumerate_orderings", enumerate_orderings
-    )
-    supercell = _feo_supercell(scaling, displaced=displaced)
-
-    _candidates, warning = enumerate_magnetic_orderings(
-        supercell, local_moments(supercell)
-    )
-
-    assert len(enumerated) == 1
-    assert warning.message == (
-        "no antiferromagnetic ordering was found; kept ferromagnetic order."
-    )
-
-
-def test_afm_refuses_more_than_eight_magnetic_sites_in_the_primitive_cell(
+def test_a_search_the_enumeration_does_not_run_degrades_with_its_reason(
     monkeypatch,
 ) -> None:
-    """#171: nine Fe that no translation maps onto each other are past the
-    ceiling, which is refused before the enumeration runs."""
+    """#171, #315: a search the enumeration refuses or does not finish
+    (``NotEnumerated``) keeps ferromagnetic order for plain afm, with its
+    reason, and refuses a label with the same reason."""
+    reason = "the ordering search did not finish within 30 s"
     monkeypatch.setattr(
         magnetic_config_module,
         "enumerate_orderings",
-        _failing_with(AssertionError("enumerated past the ceiling")),
+        lambda *_args, **_kwargs: NotEnumerated(reason),
     )
-    supercell = _feo_supercell((3, 3, 1), displaced=True)
+    supercell = _feo_supercell((2, 2, 2), displaced=True)
 
     state = magnetic_cell(supercell, is_magnetic(supercell), _AFM)
+    refused = magnetic_cell(
+        supercell,
+        is_magnetic(supercell),
+        MagneticConfigHumanInput(magnetic_ordering="afm-1"),
+    )
 
     assert _same_sites(state.value.structure, supercell)
     assert state.value.ordering == OrderingRecord(requested="afm", applied="fm")
     [warning] = _afm_warnings(state.value.warnings)
     assert warning.code == "magnetic.afm_ordering_unavailable"
-    assert warning.message == (
-        "the primitive cell has 9 magnetic sites (Fe), over the 8 this "
-        "heuristic enumerates orderings for; kept ferromagnetic order."
+    assert warning.message == f"{reason}; kept ferromagnetic order."
+    assert isinstance(refused, Blocked)
+    assert reason in refused.root_cause()
+
+
+def test_each_kind_is_listed_up_to_sixteen_and_a_label_past_them_is_refused(
+    monkeypatch,
+) -> None:
+    """#315: 20 antiferromagnetic and 17 ferrimagnetic orderings list 16 of
+    each, smallest cells first, with one warning naming how many were left
+    out; a label past the 16 is refused, naming the cut."""
+    small, large = _ROCK_SALT_FEO.copy(), _feo_supercell((2, 1, 1), displaced=False)
+    monkeypatch.setattr(
+        magnetic_config_module,
+        "enumerate_orderings",
+        _enumerating(
+            *((large, "afm") for _ in range(4)),
+            *((small, "afm") for _ in range(16)),
+            *((small, "fim") for _ in range(17)),
+        ),
+    )
+
+    candidates, (warning,) = enumerate_magnetic_orderings(
+        _ROCK_SALT_FEO, local_moments(_ROCK_SALT_FEO)
+    )
+    refused = magnetic_cell(
+        _ROCK_SALT_FEO,
+        is_magnetic(_ROCK_SALT_FEO),
+        MagneticConfigHumanInput(magnetic_ordering="afm-17"),
+    )
+
+    labels = [label for label, _cell in candidates]
+    assert labels == [
+        "fm",
+        *(f"afm-{n}" for n in range(1, 17)),
+        *(f"fim-{n}" for n in range(1, 17)),
+    ]
+    assert {len(cell) for label, cell in candidates if label != "fm"} == {2}
+    assert (warning.code, warning.level, warning.message) == (
+        "magnetic.ordering_candidates_capped",
+        "warning",
+        "candidates left out: 4 antiferromagnetic and 1 ferrimagnetic; only the "
+        "first 16 of each kind, smallest cells first, are listed.",
+    )
+    assert isinstance(refused, Blocked)
+    assert refused.root_cause().endswith(
+        "only the first 16 antiferromagnetic candidates are listed (left out: 4)"
     )
 
 
@@ -2038,13 +2063,13 @@ def test_enumerate_magnetic_orderings_never_picks_a_winner(monkeypatch) -> None:
         _enumerating((_ROCK_SALT_FEO.copy(), "afm"), (_ROCK_SALT_FEO.copy(), "afm")),
     )
 
-    candidates, warning = enumerate_magnetic_orderings(
+    candidates, warnings = enumerate_magnetic_orderings(
         _ROCK_SALT_FEO, local_moments(_ROCK_SALT_FEO)
     )
 
     labels = [label for label, _structure in candidates]
     assert labels == ["fm", "afm-1", "afm-2"]
-    assert warning is None
+    assert warnings == ()
 
 
 @pytest.mark.parametrize(
@@ -2076,23 +2101,23 @@ def test_finding_no_ordering_gets_a_fixed_reason(monkeypatch) -> None:
     and says so (#308)."""
     monkeypatch.setattr(magnetic_config_module, "enumerate_orderings", _enumerating())
 
-    candidates, warning = enumerate_magnetic_orderings(
+    candidates, (warning,) = enumerate_magnetic_orderings(
         _ROCK_SALT_FEO, local_moments(_ROCK_SALT_FEO)
     )
 
     assert candidates == (("fm", _ROCK_SALT_FEO),)
     assert warning.code == "magnetic.afm_ordering_unavailable"
     assert warning.message == (
-        "no antiferromagnetic ordering was found; kept ferromagnetic order."
+        "no antiferromagnetic ordering was found; listed fm only."
     )
 
 
 def test_enumerate_magnetic_orderings_finds_the_same_split_relabeling_does() -> None:
-    candidates, warning = enumerate_magnetic_orderings(
+    candidates, warnings = enumerate_magnetic_orderings(
         _ROCK_SALT_FEO, local_moments(_ROCK_SALT_FEO)
     )
 
-    assert warning is None
+    assert warnings == ()
     assert candidates[0][0] == "fm"
     assert candidates[0][1] == _ROCK_SALT_FEO
     afm_candidates = candidates[1:]
@@ -2210,10 +2235,10 @@ def test_a_monolayer_keeps_only_orderings_whose_lattice_holds_its_vacuum_vector(
         _enumerating(*((candidate, "afm") for candidate in built.values())),
     )
 
-    candidates, warning = enumerate_magnetic_orderings(gdi2, local_moments(gdi2))
+    candidates, warnings = enumerate_magnetic_orderings(gdi2, local_moments(gdi2))
     state = magnetic_cell(gdi2, is_magnetic(gdi2), _AFM)
 
-    assert warning is None
+    assert warnings == ()
     assert [label for label, _cell in candidates] == ["fm", "afm-1"]
     in_plane = built["in_plane"]
     assert np.isclose(candidates[1][1].volume, in_plane.volume)
@@ -2302,12 +2327,12 @@ def test_a_monolayer_lists_only_orderings_in_its_sheet() -> None:
     ordering in at most twice the primitive cell (#308)."""
     gdi2 = _gdi2_monolayer()
 
-    candidates, warning = enumerate_magnetic_orderings(gdi2, local_moments(gdi2))
+    candidates, warnings = enumerate_magnetic_orderings(gdi2, local_moments(gdi2))
     state = magnetic_cell(gdi2, is_magnetic(gdi2), _AFM)
     cell = state.value
 
     afm = [(label, listed) for label, listed in candidates if label != "fm"]
-    assert warning is None
+    assert warnings == ()
     assert [
         (label, len(listed), symmetry(listed).value.space_group_symbol)
         for label, listed in afm
@@ -2365,7 +2390,7 @@ def test_a_bulk_layered_magnet_keeps_its_interlayer_orderings() -> None:
     the doubling along c, are listed as before."""
     bulk = _gdi2_monolayer(c=7.0)
 
-    candidates, _warning = enumerate_magnetic_orderings(bulk, local_moments(bulk))
+    candidates, _warnings = enumerate_magnetic_orderings(bulk, local_moments(bulk))
 
     first = dict(candidates)["afm-1"]
     assert vacuum_axes(bulk) == ()
@@ -2485,12 +2510,12 @@ def test_a_molecule_keeps_only_orderings_of_its_own_box(monkeypatch) -> None:
         _enumerating((doubled, "afm"), (inside, "afm")),
     )
 
-    candidates, warning = enumerate_magnetic_orderings(
+    candidates, warnings = enumerate_magnetic_orderings(
         molecule, local_moments(molecule)
     )
     cell = magnetic_cell(molecule, is_magnetic(molecule), _AFM).value
 
-    assert warning is None
+    assert warnings == ()
     assert [label for label, _listed in candidates] == ["fm", "afm-1"]
     assert np.array_equal(candidates[1][1].lattice.matrix, molecule.lattice.matrix)
     assert cell.ordering.applied == "afm-1"
@@ -2528,11 +2553,11 @@ def test_a_wire_lists_only_orderings_along_its_axis() -> None:
     plain afm applies the 4-site doubling along the chain."""
     chain = _mno_chain()
 
-    candidates, warning = enumerate_magnetic_orderings(chain, local_moments(chain))
+    candidates, warnings = enumerate_magnetic_orderings(chain, local_moments(chain))
     cell = magnetic_cell(chain, is_magnetic(chain), _AFM).value
 
     afm = [(label, listed) for label, listed in candidates if label != "fm"]
-    assert warning is None
+    assert warnings == ()
     assert afm
     for _label, listed in afm:
         assert np.array_equal(listed.lattice.matrix[1:], chain.lattice.matrix[1:])
@@ -2548,12 +2573,12 @@ def test_a_molecule_in_a_box_keeps_its_cell() -> None:
     the input cell, Fe up and down, and plain afm applies it."""
     molecule = _fe2o2_molecule()
 
-    candidates, warning = enumerate_magnetic_orderings(
+    candidates, warnings = enumerate_magnetic_orderings(
         molecule, local_moments(molecule)
     )
     cell = magnetic_cell(molecule, is_magnetic(molecule), _AFM).value
 
-    assert warning is None
+    assert warnings == ()
     assert [label for label, _listed in candidates] == ["fm", "afm-1"]
     assert np.array_equal(candidates[1][1].lattice.matrix, molecule.lattice.matrix)
     assert cell.ordering.applied == "afm-1"

@@ -169,7 +169,8 @@ def list_magnetic_orderings(
     worker: WorkerProcess | None = None,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> MagneticOrderingsReport:
-    """List every magnetic-ordering candidate for ``structure``.
+    """List the magnetic-ordering candidates for ``structure``, at most 16
+    of each kind (``enumerate_magnetic_orderings``).
 
     ``rank_with_mmace=True`` additionally relaxes every candidate's moments
     on the mMACE potential energy surface and marks the lowest
@@ -184,8 +185,8 @@ def list_magnetic_orderings(
     Also warns (rather than silently listing "fm" alone, indistinguishable
     from "this structure genuinely has no AFM candidates") whenever
     ``structure`` has local moments but no AFM candidate came back: AFM
-    enumeration could not run or find one (more magnetic sites than the
-    enumeration ceiling, or no compensated ordering), no site carries a
+    enumeration could not run, finish or find one (a search refused or past
+    its time limit, or no compensated ordering), no site carries a
     local d or f moment to order (a radical such as solid O2, #143), or
     which sites carry one could not be determined. A closed-shell
     structure (Si) lists "fm" alone silently. Raises
@@ -194,12 +195,8 @@ def list_magnetic_orderings(
     """
     require_ordered(structure)
     moments = local_moments(structure)
-    candidates, afm_warning = enumerate_magnetic_orderings(structure, moments)
-    warnings = (
-        (afm_warning,)
-        if afm_warning is not None and _has_moments_to_order(moments)
-        else ()
-    )
+    candidates, listing_warnings = enumerate_magnetic_orderings(structure, moments)
+    warnings = listing_warnings if _has_moments_to_order(moments) else ()
 
     if not rank_with_mmace:
         return MagneticOrderingsReport(

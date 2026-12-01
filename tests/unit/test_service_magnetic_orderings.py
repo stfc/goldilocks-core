@@ -58,7 +58,7 @@ def test_default_listing_is_unranked_and_never_touches_mmace(monkeypatch) -> Non
     [warning] = report.warnings
     assert warning.code == "magnetic.afm_ordering_unavailable"
     assert warning.message == (
-        "no antiferromagnetic ordering was found; kept ferromagnetic order."
+        "no antiferromagnetic ordering was found; listed fm only."
     )
 
 

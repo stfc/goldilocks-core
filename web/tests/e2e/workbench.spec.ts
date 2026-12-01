@@ -872,9 +872,12 @@ test("keeps a failed listing's error visible and lists again only on Retry", asy
 
   await orderings.getByRole("button", { name: "Retry listing" }).click();
 
+  // A cold bcc Fe listing is spinforge's search, about 9 s on a fast laptop
+  // and slower on a CI runner, and it can queue behind a listing an earlier
+  // test left running on the server's one enumeration worker (#315).
   await expect(
     orderings.getByRole("checkbox", { name: "Select fm for Bundle" }),
-  ).toBeVisible({ timeout: 20_000 });
+  ).toBeVisible({ timeout: 45_000 });
   await expect(error).toHaveCount(0);
   expect(listings).toBe(2);
 });
@@ -1576,7 +1579,9 @@ test("lists and bundles the open structure's own magnetic orderings", async ({
   const fm = orderings.getByRole("checkbox", {
     name: "Select fm for Bundle",
   });
-  await expect(fm).toBeVisible({ timeout: 20_000 });
+  // A cold fcc Ni listing is spinforge's search, about 5 s on a fast laptop
+  // and slower on a CI runner, on the server's one enumeration worker (#315).
+  await expect(fm).toBeVisible({ timeout: 45_000 });
   await expect.poll(() => failed).toEqual(["Fe_bcc.cif net::ERR_ABORTED"]);
   releaseListing();
   // Atoms: the one-atom Ni cell, not Fe_bcc.cif's two.

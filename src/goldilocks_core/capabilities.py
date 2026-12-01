@@ -166,7 +166,7 @@ from goldilocks_core.service import (
 )
 from goldilocks_core.types import CalcTask, CodeName
 
-VOCABULARY_VERSION = "5"
+VOCABULARY_VERSION = "6"
 """Bump when the settings/facts vocabulary changes in a way other
 ecosystem repos (ml/agent/data) need to know about -- goldilocks-core
 -design.md S4.2's cross-repo validation antidote."""
@@ -455,13 +455,15 @@ _SETTING_META: dict[str, _SettingExtra] = {
             "(the smallest cell, then the most symmetric), 'afm-<n>' or "
             "'fim-<n>' the listed antiferromagnetic or ferrimagnetic candidate "
             "of that label; records.magnetic names the criterion and the other "
-            "candidates of that kind and size. Candidates have at most twice "
-            "the primitive cell. A slab, wire or boxed molecule gets only "
-            "candidates that keep its vacuum vectors. Any value, 'fm' included, "
-            "turns spin polarization on unless spin_polarized is false, which "
-            "ignores it with a warning. 'afm' degrades to ferromagnetic with a "
-            "warning if there is no antiferromagnetic candidate; a label that "
-            "is not listed is refused."
+            "candidates of that kind and size. The candidates are those "
+            "spinforge's default search gives in cells up to twice the "
+            "primitive cell, at most 16 of each kind. A slab, wire or boxed "
+            "molecule gets only candidates that keep its vacuum vectors. Any "
+            "value, 'fm' included, turns spin polarization on unless "
+            "spin_polarized is false, which ignores it with a warning. 'afm' "
+            "degrades to ferromagnetic with a warning if there is no "
+            "antiferromagnetic candidate; a label that is not listed is "
+            "refused."
         ),
     },
     "moment_direction": {

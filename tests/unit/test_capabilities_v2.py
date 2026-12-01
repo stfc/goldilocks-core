@@ -148,7 +148,7 @@ class TestTopLevelShape:
     def test_vocabulary_version_is_the_module_constant(self) -> None:
         """'4': the band task's path record, bands_k_path, was renamed
         k_path (#215)."""
-        assert capabilities()["vocabulary_version"] == VOCABULARY_VERSION == "5"
+        assert capabilities()["vocabulary_version"] == VOCABULARY_VERSION == "6"
 
     def test_sources_is_the_closed_priority_order(self) -> None:
         assert (

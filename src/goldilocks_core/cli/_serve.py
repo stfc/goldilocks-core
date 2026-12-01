@@ -72,8 +72,9 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         metavar="DIR",
         help=(
-            "An existing directory where the run tool publishes bundles under "
-            "the names callers give. Without it, run writes nothing."
+            "An existing directory, writable by this server, where the run "
+            "tool publishes bundles under the names callers give. Without it, "
+            "run writes nothing."
         ),
     )
 

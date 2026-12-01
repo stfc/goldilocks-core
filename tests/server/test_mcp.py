@@ -46,8 +46,17 @@ def _call(tool: str, arguments: dict[str, Any]) -> Any:
     return asyncio.run(create_server().call_tool(tool, arguments))
 
 
+def _error(result: Any) -> dict[str, Any]:
+    """A refusal's ``{"error": ...}`` envelope, sent as JSON text only: a
+    client checks any structured content against the tool's ``outputSchema``,
+    which describes a success (#316)."""
+    assert result.is_error is True
+    assert result.structured_content is None
+    return json.loads(result.content[0].text)["error"]
+
+
 def _validation_paths(result: Any) -> list[str]:
-    error = result.structured_content["error"]
+    error = _error(result)
     assert error["kind"] == "invalid_request"
     return [item["path"] for item in error["details"]["validation_errors"]]
 
@@ -412,8 +421,7 @@ class TestToolCalls:
         assert blocking[0]["code"] == "advice.blocked"
         assert "is not installed" in blocking[0]["message"]
         refused = asyncio.run(server.call_tool("run", arguments))
-        assert refused.is_error is True
-        error = refused.structured_content["error"]
+        error = _error(refused)
         assert error["kind"] == "advice_incomplete"
         assert error["details"]["findings"] == blocking
 
@@ -426,14 +434,12 @@ class TestToolCalls:
     ) -> None:
         result = _call("run", {"structure_content": silicon_cif, **extra})
 
-        assert result.is_error is True
         assert _validation_paths(result) == [path]
 
     def test_the_old_document_wrapper_is_refused(self, silicon_cif: str) -> None:
         """Arguments are the document's own fields (#299)."""
         result = _call("explain", {"document": {"structure_content": silicon_cif}})
 
-        assert result.is_error is True
         assert _validation_paths(result) == ["structure_content", "document"]
 
     def test_unknown_setting_is_a_structured_error(
@@ -448,17 +454,15 @@ class TestToolCalls:
             },
         )
 
-        assert result.is_error is True
-        error = result.structured_content["error"]
+        error = _error(result)
         assert error["kind"] == "invalid_setting"
         assert "did you mean: ecutwfc_ry" in error["message"]
 
     def test_path_shaped_structure_content_is_an_invalid_request(self) -> None:
         result = _call("inspect_structure", {"structure_content": "/etc/passwd"})
 
-        assert result.is_error is True
         assert _validation_paths(result) == ["structure_content"]
-        assert "not a path" in json.dumps(result.structured_content)
+        assert "not a path" in result.content[0].text
 
     def test_an_error_matches_the_http_body_for_the_same_request(
         self, silicon_cif: str
@@ -473,9 +477,33 @@ class TestToolCalls:
         result = _call("explain", request)
         response = TestClient(create_app()).post("/explain", json=request)
 
-        assert result.is_error is True
-        assert result.structured_content == response.json()
-        assert json.loads(result.content[0].text) == response.json()
+        assert {"error": _error(result)} == response.json()
+
+    @pytest.mark.parametrize(
+        ("argument", "kind"),
+        [
+            ({"task": "nope"}, "invalid_request"),
+            ({"hpc": "no-such-machine"}, "invalid_hpc_profile"),
+        ],
+    )
+    def test_a_client_reads_a_refusal_as_text_without_structured_content(
+        self, silicon_cif: str, argument: dict[str, str], kind: str
+    ) -> None:
+        """Over the wire, both refusal paths: an argument the document refuses,
+        and a request refused while answering it. A client that checks
+        structured content against the outputSchema even on an error, as the
+        TypeScript SDK does, used to fail with a protocol error and lose the
+        kind (#316)."""
+
+        async def call() -> Any:
+            async with Client(create_server()) as client:
+                return await client.call_tool(
+                    "explain", {"structure_content": silicon_cif, **argument}
+                )
+
+        result = asyncio.run(call())
+
+        assert _error(result)["kind"] == kind
 
 
 class TestPublishRoot:
@@ -498,7 +526,7 @@ class TestPublishRoot:
         assert published.structured_content["path"] == str(target)
         assert (target / ".complete").is_file()
         assert (target / "scf.in").is_file()
-        assert again.structured_content["error"]["kind"] == "bundle_exists"
+        assert _error(again)["kind"] == "bundle_exists"
 
     @pytest.mark.parametrize("name", ["../escape", "a/b", ".hidden", ""])
     def test_a_bundle_name_is_one_new_name_not_a_path(
@@ -585,8 +613,7 @@ class TestPerStepOverrides:
     ) -> None:
         result = self._call(tool, silicon_cif, "scf_single_point", {"press": 10})
 
-        assert result.is_error is True
-        assert result.structured_content["error"]["message"].endswith(
+        assert _error(result)["message"].endswith(
             "'press' does not apply to task 'scf_single_point'; "
             "it applies to tasks vc-relax, vc-relax-phonon"
         )

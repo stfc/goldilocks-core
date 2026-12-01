@@ -444,6 +444,7 @@ def test_serve_mcp_transport_option_keeps_the_subcommand() -> None:
     [
         (["--host", "0.0.0.0"], "apply to --transport streamable-http"),
         (["--publish-root", "/no/such/goldilocks/dir"], "not an existing directory"),
+        (["--publish-root", ""], "publish root is empty"),
     ],
 )
 def test_serve_mcp_refuses_options_that_cannot_work(
@@ -457,6 +458,24 @@ def test_serve_mcp_refuses_options_that_cannot_work(
     assert completed.returncode == 2
     assert message in completed.stderr
     assert completed.stdout == ""
+
+
+@pytest.mark.parametrize("command", ["run", "explain"])
+def test_an_unknown_code_is_refused_before_anything_is_written(
+    command: str, tmp_path: Path
+) -> None:
+    """#316: ``--code`` takes only the codes HTTP and MCP accept. ``run --code
+    vasp`` used to write Quantum ESPRESSO input and record ``"code": "vasp"``
+    in ``goldilocks.json``."""
+    silicon = structure("Si.cif")
+
+    completed = _run_cli(
+        command, str(silicon), "--hpc", "scarf", "--code", "vasp", cwd=tmp_path
+    )
+
+    assert completed.returncode == 2
+    assert "invalid choice: 'vasp'" in completed.stderr
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_unknown_set_key_is_a_did_you_mean_operator_error() -> None:

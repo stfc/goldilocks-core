@@ -115,8 +115,9 @@ class BundleExists(ExpectedFailure, FileExistsError):
     kind = "bundle_exists"
 
 
-class InvalidPublishRoot(ExpectedFailure, NotADirectoryError):
-    """A server's publish root is not an existing directory."""
+class InvalidPublishRoot(ExpectedFailure, ValueError):
+    """A server's publish root is empty, not an existing directory, or a
+    directory this process cannot write into."""
 
     kind = "invalid_publish_root"
     category = "local"
@@ -125,11 +126,19 @@ class InvalidPublishRoot(ExpectedFailure, NotADirectoryError):
 def resolve_publish_root(root: str | Path) -> Path:
     """``root`` as an absolute directory, resolved once so later
     publications do not depend on the working directory. Raises
-    ``InvalidPublishRoot`` if it is not an existing directory."""
+    ``InvalidPublishRoot`` if ``root`` is empty or blank (an unset variable
+    would otherwise mean the working directory), not an existing directory,
+    or not writable and enterable by this process."""
+    if not str(root).strip():
+        raise InvalidPublishRoot("publish root is empty; give an existing directory")
     resolved = Path(root).expanduser().resolve()
     if not resolved.is_dir():
         raise InvalidPublishRoot(
             f"publish root {resolved} is not an existing directory"
+        )
+    if not os.access(resolved, os.W_OK | os.X_OK):
+        raise InvalidPublishRoot(
+            f"publish root {resolved} is not a directory this process can write into"
         )
     return resolved
 

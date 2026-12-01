@@ -10,8 +10,10 @@ HTTP transport calls, so validation and dispatch cannot drift between them.
   against the response type (the tool's ``outputSchema``), plus the same JSON
   as compact text.
 - **Errors.** A refused request returns ``isError`` with ``{"error": {kind,
-  message, details}}``, the body HTTP sends; an argument that does not match
-  the document is ``invalid_request``.
+  message, details}}``, the body HTTP sends, as JSON text only: a client
+  checks any structured content against the tool's ``outputSchema``, which
+  describes a success. An argument that does not match the document is
+  ``invalid_request``.
 - ``run`` returns the file list, decisions and warnings, never file contents.
   With a publish root, set by whoever starts the server, ``run`` also takes
   a ``bundle_name`` and publishes the whole bundle as a new directory under
@@ -73,7 +75,8 @@ an overrides patch that resolves its finding (null clears a key): apply the \
 one the user chooses, then explain again.
 Every value in overrides is recorded as the user's own choice: send only \
 values the user gave.
-A failure returns {"error": {"kind", "message", "details"}}: act on kind.\
+A failure is an error result whose text is the JSON \
+{"error": {"kind", "message", "details"}}: act on kind.\
 """
 
 _PUBLISHING_INSTRUCTIONS = """
@@ -142,8 +145,9 @@ class _DocumentServer(MCPServer):
 def create_server(
     *, name: str = "goldilocks-core", publish_root: str | Path | None = None
 ) -> MCPServer:
-    """The MCP server. ``publish_root``, an existing directory, lets ``run``
-    publish bundles under it; it is resolved once, here."""
+    """The MCP server. ``publish_root``, an existing directory this process
+    can write into, lets ``run`` publish bundles under it; it is resolved and
+    checked once, here, so a server with an unusable root never starts."""
     root = None if publish_root is None else resolve_publish_root(publish_root)
     server = _DocumentServer(
         name=name,
@@ -289,9 +293,11 @@ def _result(document: Mapping[str, Any]) -> CallToolResult:
 
 
 def _error_result(document: Mapping[str, Any]) -> CallToolResult:
+    """A refusal as JSON text only, with no structured content: a client
+    validates structured content against the tool's ``outputSchema`` even on
+    an error result, and that schema describes a success."""
     return CallToolResult(
         content=[TextContent(type="text", text=_compact_json(document))],
-        structured_content=dict(document),
         is_error=True,
     )
 

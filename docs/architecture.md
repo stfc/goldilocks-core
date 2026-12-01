@@ -474,7 +474,7 @@ requirements.
   names each UPF by `table_id`, `asset_path` and `content_sha256`, so two
   machines with the same assets publish the same records. Keep authentication
   and deployment controls explicit; see
-  [CLI transport security](cli.md#http-security).
+  [transport security](agents.md#security).
 - **Keep imports direct.** Package code imports from the module defining a
   name. The top-level `goldilocks_core` package deliberately exports
   nothing; library users import directly from `goldilocks_core.service`

@@ -27,10 +27,11 @@ nav:
   - Install: install.md
   - First calculation: quickstart.md
   - Workbench: workbench.md
-  - Python API: tutorial.md
-  - Recommendations: science.md
+  - How settings are chosen: science.md
   - Pseudopotentials: pseudopotentials.md
-  - CLI reference: cli.md
   - mMACE: mmace-setup.md
+  - CLI reference: cli.md
+  - Python API: tutorial.md
+  - Use from an agent: agents.md
   - Scientific conventions: conventions.md
   - Contributing: architecture.md

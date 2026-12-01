@@ -1,227 +1,128 @@
-# Pseudopotential tables
+# Pseudopotentials
 
-A table is a named collection of pseudopotential files in UPF format and
-recommended energy cutoffs. Goldilocks supports tables from PseudoDojo and SSSP.
-Start with the default table in the [quickstart](quickstart.md); use this page
-to choose another registered table, or to find the assets and licence
-material Goldilocks installs for you.
+A pseudopotential table is a named set of pseudopotential files (UPF) with
+recommended cutoffs. Goldilocks picks a table for you; this page explains the
+choice and how to change it.
 
 ## Choose a table
 
-List the registered choices and their supported elements, functional, accuracy,
-and relativistic treatment with `goldilocks capabilities --json` (see
-the `pseudopotential_tables` array), or filter it directly in Python:
+**Default.** Goldilocks picks the `efficiency` table for your functional
+(PBEsol by default):
 
-```python
-from goldilocks_core.capabilities import capabilities
+- PseudoDojo, unless the structure holds a lanthanide or an actinide;
+- SSSP for lanthanides and actinides. PseudoDojo's lanthanide files freeze the
+  4f electrons for trivalent ions, and it has no actinides;
+- the fully relativistic table when `spin_orbit_coupling` is on.
 
-for table in capabilities()["pseudopotential_tables"]:
-    print(table["id"], table["functional"], table["accuracy"], table["relativistic"])
+It picks by these rules, not by what you have installed. The default assets
+include `pseudodojo-pbesol-efficiency-sr` only; `goldilocks assets install
+all` installs every table.
+
+| Provider | Functionals | Relativistic |
+| --- | --- | --- |
+| PseudoDojo 0.4 | PBEsol, PBE, LDA | Scalar (`-sr`) for all three; fully relativistic (`-fr`) for PBEsol and PBE |
+| PseudoDojo 0.4 lanthanides | PBE | Scalar |
+| SSSP 1.3.0 | PBE, PBEsol | Scalar |
+
+`goldilocks capabilities --json` lists every table, with the elements it
+covers, under `pseudopotential_tables`.
+
+**Spin-orbit coupling.** With `spin_orbit_coupling=true` and no pinned table,
+Goldilocks takes the fully relativistic table of the same provider,
+functional and accuracy: fcc Pb under PBEsol goes from
+`pseudodojo-pbesol-efficiency-sr` to `pseudodojo-pbesol-efficiency-fr`.
+Nothing else needs setting. No registered table is fully relativistic for
+lanthanides, actinides or LDA, so spin-orbit coupling cannot run there.
+
+**Pin a table.** Set `pseudo_table_id` to use a particular table:
+
+```bash
+goldilocks run my_structure.cif --set pseudo_table_id=sssp-pbesol-efficiency-sr --out my-run
 ```
 
-(Or `GET /capabilities` once `goldilocks serve http` is running, or the MCP
-`capabilities` tool — all four return the same payload.)
+Install the table first (`goldilocks assets install all`), or add
+`--fetch-missing`. A pinned table is never changed. It must match the functional, accuracy,
+relativistic treatment and elements, or the run is refused with the reason.
+Pinning the scalar table with spin-orbit coupling on, for example, says:
+`relativistic treatment is scalar, requested full; matching tables:
+pseudodojo-pbesol-efficiency-fr`. A fully relativistic table alone does not
+turn spin-orbit coupling on.
 
-The `pseudopotential_tables` array lists the registered tables. Each table's
-`elements` field lists elements permitted by Core's selection policy, not just
-those present in the upstream library. `goldilocks assets status` with
-no argument only reports the `default` profile's single table; run
-`goldilocks assets status all` to see every registered table's
-install state.
+Limits today:
 
-Without an explicit source, Goldilocks chooses a compatible registered table,
-preferring PseudoDojo unless the structure contains lanthanides or actinides. It
-does not choose a different table merely because that table is installed. The
-`default` asset profile includes the scalar-relativistic PBEsol efficiency
-table, plus the default `qrf-kpoints`, `metallicity-cgcnn`,
-`is-metal-classifier`, and `is-magnetic-classifier` models.
+- Only `efficiency` tables can be used. `precision` tables are registered but
+  refused, pinned or not.
+- SSSP's PBEsol tables reuse PBE cutoffs and were not tested with SSSP's
+  convergence protocol.
+- `pseudodojo-pbe-lanthanides-sr` is registered but never selected, because
+  lanthanides need SSSP.
+- You cannot use your own UPF files; only registered tables.
 
-If no registered table satisfies the request, the `pseudo_table` record is
-unavailable. Its reason lists every table with the requested functional and
-accuracy, in table-ID order, with the constraints that rejected it. For
-example, La2O3 under PBEsol with `spin_orbit_coupling=true` gives `no
-pseudopotential table satisfies PBEsol efficiency full for La, O:
-pseudodojo-pbesol-efficiency-fr: lanthanide and actinide elements require an
-SSSP table; pseudodojo-pbesol-efficiency-sr: ...; sssp-pbesol-efficiency-sr:
-relativistic treatment is scalar, requested full`. This tells a routing rule
-apart from missing coverage.
-
-To choose a table explicitly, pin `pseudo_table_id`: `--set
-pseudo_table_id=<table-id>` on the CLI, `build_overrides({"pseudo_table_id":
-"<table-id>"}, task=...)` in Python (see the [Python tutorial](tutorial.md)), or
-`{"overrides": {"pseudo_table_id": "<table-id>"}}` over HTTP/MCP. The pinned
-table's functional, accuracy tier, relativistic treatment, and element
-coverage must still match the request. In particular:
-
-- Only `efficiency`-tier tables can currently be selected, automatically or by
-  pinning: the required accuracy tier is hardcoded to `efficiency` throughout
-  selection today, with no override anywhere. Pinning a `precision` table
-  (for example `pseudodojo-pbesol-precision-sr`) fails with `pseudopotential
-  table '...' does not satisfy the request: accuracy is precision, requested
-  efficiency; matching tables: ...`. `precision` tables are registered but not
-  yet reachable, automatically or explicitly.
-- Table suffixes `sr` and `fr` mean scalar relativistic and fully relativistic.
-  Explicit spin-orbit coupling (SOC) needs fully relativistic files; the default
-  profile contains only an `sr` table.
-- Lanthanides and actinides must use SSSP under Goldilocks' selection policy,
-  with coverage checked for the actual elements. PseudoDojo's lanthanide table
-  freezes 4f electrons in the core assuming trivalent ions, which is not
-  suitable for all oxidation states; its tables do not cover actinides. No
-  registered SSSP table is fully relativistic, so automatic or explicit
-  registered-table selection cannot supply SOC for these elements. Their runs
-  carry the notice `magnetic.soc_unavailable`, with the selector's reason, in
-  place of a suggestion to enable SOC (see
-  [spin-orbit coupling](science.md#check-magnetism-and-spin-orbit-coupling)).
-- SSSP 1.3.0 PBEsol tables reuse PBE input parameters and cutoffs and were not
-  tested with the SSSP convergence protocol. Do not treat these as
-  PBEsol-validated cutoffs.
-- Some files in SSSP scalar-relativistic tables declare non-relativistic
-  treatment. Goldilocks permits this exception for scalar requests and
-  preserves the per-file treatment; no warning is currently emitted for it.
-
-`spin_orbit_coupling` decides the relativistic treatment the table must have:
-`full` when it is true, `scalar` otherwise (see
-[relativistic modes](conventions.md#relativistic-modes)). With no pinned
-table, enabling it makes automatic selection take the matching fully
-relativistic table, with the same functional and accuracy: fcc Pb under
-PBEsol goes from `pseudodojo-pbesol-efficiency-sr` to
-`pseudodojo-pbesol-efficiency-fr`. This is the same in Python, on the CLI and
-over HTTP/MCP; nothing besides `spin_orbit_coupling` needs to be set. Where no
-registered table is fully relativistic for the structure's elements and
-functional (every lanthanide and actinide, and LDA), the `pseudo_table` record
-is unavailable. A pinned table is never changed: if its relativistic treatment
-does not match, `pseudo_table` is unavailable, for example `relativistic
-treatment is scalar, requested full; matching tables:
-pseudodojo-pbesol-efficiency-fr`. Selecting an `fr` table does **not** enable
-SOC; pinned without SOC, it is unavailable the same way.
-
-In the Workbench, the table dropdown shows choices that support every element
-in your structure at the selected functional; there is no accuracy or
-relativistic-treatment filter or hint in the UI today (accuracy and
-relativistic treatment appear only as descriptive text in each option's
-label). Changing the functional clears any pinned table override. With no pin,
-the dropdown shows the table automatic selection chose, so it follows the
-`spin_orbit_coupling` switch.
-
-The [scientific guide](science.md#check-pseudopotentials-and-cutoffs) explains
-what to check before using selected cutoffs.
+In the Workbench, the table menu lists the tables that cover every element of
+your structure for the chosen functional. Changing the functional clears a
+pinned table.
 
 ## Install and select it
 
-The commands below assume Goldilocks is installed. Replace `structure.cif` with
-your ordered structure file. This example installs the fully relativistic
-PBEsol files and asks for an SOC recommendation, which selects them
-automatically:
+This installs the fully relativistic PBEsol table and asks for spin-orbit
+coupling, which selects it:
 
 ```bash
 goldilocks assets install pseudodojo-pbesol-efficiency-fr
-goldilocks explain structure.cif --set spin_orbit_coupling=true
+goldilocks explain my_structure.cif --set spin_orbit_coupling=true
 ```
 
-Pinning the table with `--set pseudo_table_id=pseudodojo-pbesol-efficiency-fr`
-is optional; it selects the same table.
-
-Use the [asset commands](cli.md#install-and-check-assets) if a required model or
-table is missing.
-
-Check installation state and verify file integrity:
+Check an installed table:
 
 ```bash
 goldilocks assets status pseudodojo-pbesol-efficiency-fr
 goldilocks assets verify pseudodojo-pbesol-efficiency-fr
 ```
 
-Status is `installed`, `missing`, or `corrupt`. Repeat `assets install` to
-repair a corrupt installation. Verification checks stored files, not scientific
-accuracy.
+The status is `installed`, `missing` or `corrupt`; `assets install` repairs a
+corrupt one. `verify` checks the files, not their accuracy.
 
-### Read installed metadata in Python
+If a run needs a table that is not installed, `goldilocks run` stops and
+names it. Add `--fetch-missing` to install it instead.
 
-For ordinary calculations, pin the table ID with `pseudo_table_id` (see
-[Choose a table](#choose-a-table) above, and the
-[Python tutorial](tutorial.md)). To inspect its installed metadata directly:
+## Cutoffs
 
-```python
-from goldilocks_core.assets.store import AssetStore
-from goldilocks_core.assets.pseudopotentials.importers import load_installed_table
-from goldilocks_core.assets.pseudopotentials.registry import load_tables
+The input gets the largest wavefunction and charge-density cutoffs among the
+structure's elements, from the table. PseudoDojo publishes only a
+wavefunction cutoff (Goldilocks uses its "high" hint), so for its tables the
+charge-density cutoff is 4 × `ecutwfc`, with the notice
+`cutoffs.ecutrho_derived_from_dual`. SSSP publishes both.
 
-table = load_tables()["pseudodojo-pbesol-efficiency-fr"]
-installed = AssetStore().resolve_spec(table.asset)
-metadata = load_installed_table(installed, table=table)
-for pseudo in metadata:
-    print(pseudo.element, pseudo.filename, pseudo.cutoffs)
-```
+Neither is a convergence test for your structure. Test both cutoffs, or set
+`ecutwfc_ry` and `ecutrho_ry`.
 
-PseudoDojo publishes only wavefunction cutoff hints (low, normal and high, in
-Hartree). A managed PseudoDojo table converts them to Ry and keeps all three as
-`cutoff_hints`; `cutoffs` holds the high hint as `ecutwfc_ry` and `None` as
-`ecutrho_ry`, because PseudoDojo publishes no charge-density cutoff. SSSP tables
-publish both cutoffs, so `cutoff_hints` is `None`. The `cutoffs` advisor is the
-one place a charge-density cutoff is derived: for a table that publishes none it
-writes the table's `charge_density_dual` (4 for every PseudoDojo table) times
-the resolved `ecutwfc_ry`, a `--set ecutwfc_ry` value included, and the
-`cutoffs` record says so with the info notice `cutoffs.ecutrho_derived_from_dual`.
-Neither path optimizes cutoffs for your structure.
+## Where files are stored
 
-## Use your own UPF files
+Assets live in `~/.local/share/goldilocks/assets`, or
+`$XDG_DATA_HOME/goldilocks/assets`, or wherever `GOLDILOCKS_ASSET_ROOT`
+points. A table sits in `pseudopotentials/<table-id>/<version>/`. Treat the
+files as read-only and manage them with `goldilocks assets`.
 
-Not currently supported. There is no `--pseudo-root` flag, no custom-UPF-root
-scanning, and no user-facing way to supply local UPF files, licence sidecars,
-or scientific metadata for an arbitrary directory — `SystemOverrides` has no
-`pseudo_root`/`pseudo_metadata` field, and the CLI, HTTP, and MCP surfaces only
-accept a `pseudo_table_id` pinned to a *registered* table. The only way to
-supply pseudopotentials today is automatic selection or `pseudo_table_id`,
-described above.
-
-(`parse_upf_metadata` in
-`goldilocks_core.assets.pseudopotentials.upf` still exists, but it is an
-internal UPF-header parser used by the asset-install pipeline, not a
-public entry point for bringing your own files.)
-
-## Find stored assets
-
-The default store is `$XDG_DATA_HOME/goldilocks/assets`, or
-`~/.local/share/goldilocks/assets` when `XDG_DATA_HOME` is unset.
-`GOLDILOCKS_ASSET_ROOT` overrides it. Table installations live at:
-
-```text
-<asset-store>/pseudopotentials/<table-id>/<version>/
-```
-
-Treat managed files as read-only; use `assets install`, `status`, and `verify`.
-
-Published records never contain this path. The `pseudopotentials` record of
-`explain`, `run` and `goldilocks.json` names each UPF by `table_id`
-(`pseudopotentials/<table-id>`), `asset_path` (its path inside the table's
-installation, such as `pseudos/Si.upf`), `filename` (its copy under `pseudo/`
-in a bundle) and `content_sha256`/`content_size_bytes`, which equal that
-copy's entry in the manifest's `files`. Two machines with the same tables
-installed publish the same records.
+A bundle copies the UPF files it needs into `pseudo/`, and records each by
+table id and SHA-256, never by your local path.
 
 ## Licences and citations
 
-UPFs retain their upstream licences; the Goldilocks BSD licence does not apply
-to them. UPFs are downloaded separately, not bundled in the package.
+UPF files keep their upstream licences; Goldilocks' BSD licence does not
+cover them.
 
-- [PseudoDojo](https://www.pseudo-dojo.org/): registered tables use CC BY 4.0,
-  as the project states in its
+- [PseudoDojo](https://www.pseudo-dojo.org/): CC BY 4.0, as the project
+  states in its
   [README](https://github.com/abinit/pseudo_dojo/blob/404896295771/README.md#license).
-  Cite van Setten et al., _Computer Physics Communications_ 226, 39–54 (2018).
-  The archives download from an unmodified copy on PSDI
-  ([record 8gc82-qm928](https://data-collections.psdi.ac.uk/records/8gc82-qm928)),
-  since www.pseudo-dojo.org has been unreachable for days at a time.
+  Cite van Setten et al., _Computer Physics Communications_ 226, 39–54
+  (2018). Goldilocks downloads an unmodified copy from PSDI
+  ([record 8gc82-qm928](https://data-collections.psdi.ac.uk/records/8gc82-qm928)).
 - [SSSP 1.3.0](https://archive.materialscloud.org/records/rcyfm-68h65): cite
   Prandini et al., _npj Computational Materials_ 4, 72 (2018), and the data
-  record. The record's CC BY 4.0 licence does not replace the individual UPF
-  licences. Read its mixed-family
+  record. Its files come from several families with their own licences (GBRV
+  under GPL-3.0, for example): read its
   [`LICENSE.txt`](https://archive.materialscloud.org/records/rcyfm-68h65/files/LICENSE.txt?download=1)
-  before redistribution.
+  before you redistribute them.
 
-Installations store licence material in `LICENSE.txt`: the CC BY 4.0 notice for
-PseudoDojo, or the upstream mixed-family licence file for SSSP, which gives
-each family's licence and references (GBRV under GPL-3.0, for example, and
-Topsakal & Wentzcovitch 2014 for the rare-earth PAWs). Every bundle that
-ships UPFs (CLI `run --out`, HTTP `/run` archives, Workbench downloads) also
-ships that file byte for byte as `licences/<table-id>.txt`, listed in
-`goldilocks.json`'s `files` with role `licence` and named in `CITATIONS.md`.
+Every bundle with UPF files also holds the table's licence file as
+`licences/<table-id>.txt`, and names it in `CITATIONS.md`.

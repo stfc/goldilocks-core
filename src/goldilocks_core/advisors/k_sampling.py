@@ -40,13 +40,21 @@ record reads ``heuristic``, with the protocol named in ``source_note``,
 since the request did not set it; a request's ``shift`` still applies on
 it.
 
+**QRF95's median, or its lower interval end** (#309). The ml tier takes
+QRF95's median k-distance, except in the first step of a phonon task, which
+takes the lower end of QRF95's interval: the forest's q0.05 k-distance, the
+denser mesh. That record names the end in ``source_note``, its ``model``
+keeps the model's median and whole interval, and its ``k_distance`` is the
+end used. The published QRF95 records no conformal calibration, so that end
+carries no coverage guarantee; the note says so.
+
 **The phonon tasks' rule** (#215). The first step of a phonon task writes
-the ground state ph.x reads. Its mesh comes from the tiers above and is then
-held against the q-mesh of the ph step (``PhononKProtocol``: not a tier; it
-carries the ph step's q request). QRF95 predicts the spacing at which scf
-total energies converge to 1 meV/atom, and DFPT converges better with two
-more things of k. With occupations other than fixed, each k-axis is raised
-to the next
+the ground state ph.x reads. Its mesh comes from the tiers above, QRF95's
+from its lower interval end, and is then held against the q-mesh of the ph
+step (``PhononKProtocol``: not a tier; it carries the ph step's q request).
+QRF95 predicts the spacing at which scf total energies converge to 1
+meV/atom, and DFPT converges better with two more things of k. With
+occupations other than fixed, each k-axis is raised to the next
 multiple of its q-axis, so that every q-point is a difference of k-points,
 without which the phonons of a metal converge very slowly in k (QE 7.3
 ``PHonon/Doc/user_guide.tex:562-565``). With fixed occupations, each is
@@ -345,8 +353,9 @@ class KSamplingProtocol:
 class PhononKProtocol:
     """The phonon tasks' rule for their first step's mesh (#215): not a tier
     but a constraint applied after every tier, against the q-mesh of the ph
-    step (module docstring). ``q`` is the ph step's q request, ``None`` for
-    the default q-mesh."""
+    step (module docstring). Under it, QRF95's tier takes the lower end of
+    its interval rather than its median (#309). ``q`` is the ph step's q
+    request, ``None`` for the default q-mesh."""
 
     q: QSamplingHumanInput | None = None
 
@@ -362,11 +371,13 @@ def k_sampling(
 ) -> FieldState[KSamplingDecision]:
     """The mesh from a human ``k_grid``, else a human ``k_index``, else the
     k_distance of the first tier that gives one (``_k_distance_tier``):
-    human, the step's ``protocol``, QRF95, llm, then the ``is_metal``
-    heuristic. Under ``phonon``, that mesh is then held against the phonon
-    q-mesh by ``occupations``, which must be given (``_against_q``)."""
+    human, the step's ``protocol``, QRF95 (its median, or under ``phonon``
+    its lower interval end), llm, then the ``is_metal`` heuristic. Under
+    ``phonon``, that mesh is then held against the phonon q-mesh by
+    ``occupations``, which must be given (``_against_q``)."""
     human = human or KSamplingHumanInput()
-    state = _tiered(is_metal, structure, human, llm or KSamplingLlmInput(), protocol)
+    llm = llm or KSamplingLlmInput()
+    state = _tiered(is_metal, structure, human, llm, protocol, phonon)
     if phonon is None or not isinstance(state, Resolved):
         return state
     return _against_q(state, structure, occupations, human, phonon)
@@ -378,8 +389,10 @@ def _tiered(
     human: KSamplingHumanInput,
     llm: KSamplingLlmInput,
     protocol: KSamplingProtocol | None,
+    phonon: PhononKProtocol | None,
 ) -> FieldState[KSamplingDecision]:
-    """``k_sampling``'s mesh from its tiers, before any phonon rule."""
+    """``k_sampling``'s mesh from its tiers, before any phonon rule raises
+    it."""
     if human.k_grid is not None:
         warnings = (
             (GRID_AND_DISTANCE_WARNING,)
@@ -414,7 +427,7 @@ def _tiered(
             k_distance_interval=resolved.k_distance_interval,
         )
         return Resolved(decision, _provenance(human, None, "k_index"))
-    tier = _k_distance_tier(is_metal, structure, human, llm, protocol)
+    tier = _k_distance_tier(is_metal, structure, human, llm, protocol, phonon)
     if isinstance(tier, Blocked):
         return tier
     k_distance, shift, provenance = tier
@@ -430,13 +443,15 @@ def _k_distance_tier(
     human: KSamplingHumanInput,
     llm: KSamplingLlmInput,
     protocol: KSamplingProtocol | None,
+    phonon: PhononKProtocol | None,
 ) -> tuple[float, tuple[int, int, int] | None, Provenance] | Blocked:
     """The k_distance of the first tier that gives one, in rank order --
     human, the step's ``protocol``, QRF95, llm, the ``is_metal`` heuristic --
     with the shift and the provenance that tier applies. Only the llm tier
     reads no human shift. A protocol skips QRF95, which is trained on scf
-    meshes (#174). ``Blocked`` when the heuristic decides and ``is_metal``
-    is blocked."""
+    meshes (#174). QRF95 gives its median, or under ``phonon`` its lower
+    interval end (``_qrf95_k_distance``). ``Blocked`` when the heuristic
+    decides and ``is_metal`` is blocked."""
     if human.k_distance is not None:
         return human.k_distance, human.shift, _provenance(human, None, "k_distance")
     if protocol is not None:
@@ -447,8 +462,9 @@ def _k_distance_tier(
         )
     prediction = _ml_k_distance(structure)
     if prediction is not None:
+        k_distance, note = _qrf95_k_distance(prediction, phonon)
         return (
-            float(prediction.value),
+            k_distance,
             human.shift,
             _provenance(
                 human,
@@ -457,6 +473,7 @@ def _k_distance_tier(
                 decided="ml",
                 model=prediction.provenance.model,
                 citations=prediction.provenance.citations,
+                source_note=note,
             ),
         )
     if llm.k_distance is not None:
@@ -518,6 +535,25 @@ def _ml_k_distance(structure: Structure) -> MlPrediction | None:
         return predict_k_distance(split_species(structure, None))
     except MlModelUnavailable:
         return None
+
+
+def _qrf95_k_distance(
+    prediction: MlPrediction, phonon: PhononKProtocol | None
+) -> tuple[float, str | None]:
+    """The k-distance the ml tier takes from QRF95's ``prediction`` and the
+    ``source_note`` that names it (#309, module docstring): the median and
+    no note, or under ``phonon`` the lower end of the interval in the
+    model's details, the forest's q0.05, and a note saying so."""
+    median = float(prediction.value)
+    if phonon is None:
+        return median, None
+    lower = float(prediction.provenance.model.details["interval"][0])
+    return lower, (
+        "The phonon tasks start from QRF95's lower interval end, the forest's "
+        f"q0.05 k-distance of {lower:.4f} 1/Angstrom rather than its median of "
+        f"{median:.4f}, for the denser mesh. The published model records no "
+        "conformal calibration, so that end carries no coverage guarantee."
+    )
 
 
 def _from_k_distance(

@@ -505,7 +505,13 @@ def test_a_second_rung_on_a_cell_with_vacuum_along_every_axis_is_blocked() -> No
     assert "exceeds this structure's own ladder length" in state.root_cause()
 
 
-def _stub_qrf95(monkeypatch: pytest.MonkeyPatch, k_distance: float) -> MlPrediction:
+def _stub_qrf95(
+    monkeypatch: pytest.MonkeyPatch,
+    k_distance: float,
+    interval: tuple[float, float] = (0.18, 0.45),
+) -> MlPrediction:
+    """QRF95 stubbed to predict the median ``k_distance`` inside ``interval``,
+    its q0.05 and q0.95 k-distances."""
     prediction = MlPrediction(
         value=k_distance,
         provenance=Provenance(
@@ -515,7 +521,7 @@ def _stub_qrf95(monkeypatch: pytest.MonkeyPatch, k_distance: float) -> MlPredict
                 asset="models/qrf-kpoints@QRF95",
                 target_contract="goldilocks.k_distance.mesh_lower_bound.2pi.v1",
                 value=k_distance,
-                details={"interval": [0.18, 0.45]},
+                details={"interval": list(interval)},
             ),
             citations=("QRF95 citation.",),
         ),
@@ -703,6 +709,17 @@ _PHONON = PhononKProtocol()
 """The phonon tasks' k rule against the default q-mesh, 0.3 1/A (#215)."""
 
 
+def _phonon_start(lower: str, median: str) -> str:
+    """The ``source_note`` of a phonon task's mesh from QRF95's lower interval
+    end (#309)."""
+    return (
+        "The phonon tasks start from QRF95's lower interval end, the forest's "
+        f"q0.05 k-distance of {lower} 1/Angstrom rather than its median of "
+        f"{median}, for the denser mesh. The published model records no "
+        "conformal calibration, so that end carries no coverage guarantee."
+    )
+
+
 def _codes(state) -> list[str]:
     return [warning.code for warning in state.value.warnings]
 
@@ -713,12 +730,12 @@ def _codes(state) -> list[str]:
 def test_a_metal_s_occupations_raise_the_mesh_to_a_multiple_of_the_q_mesh(
     monkeypatch: pytest.MonkeyPatch, occupations: Resolved[OccupationsDecision]
 ) -> None:
-    """#215: QRF95's spacing gives bcc Fe 12x12x12, on which the 11x11x11
-    q-points of 0.3 1/A are not differences of k-points; with smearing or
-    tetrahedra each axis goes to the next multiple of 11. The record keeps
-    QRF95's evidence and says why the mesh is denser; the mesh is rung 22,
-    which no single spacing names."""
-    prediction = _stub_qrf95(monkeypatch, 0.2747)
+    """#215: QRF95's lower interval end gives bcc Fe 12x12x12, on which the
+    11x11x11 q-points of 0.3 1/A are not differences of k-points; with
+    smearing or tetrahedra each axis goes to the next multiple of 11. The
+    record keeps QRF95's evidence and says where the mesh started and why it
+    is denser; the mesh is rung 22, which no single spacing names."""
+    prediction = _stub_qrf95(monkeypatch, 0.35, interval=(0.2747, 0.45))
 
     state = k_sampling(_METAL, written_bcc_iron(), occupations, phonon=_PHONON)
 
@@ -730,8 +747,8 @@ def test_a_metal_s_occupations_raise_the_mesh_to_a_multiple_of_the_q_mesh(
     assert state.provenance.field_sources == {"k_distance": "ml", "shift": "heuristic"}
     assert state.provenance.model == prediction.provenance.model
     assert state.provenance.citations == ("QRF95 citation.",)
-    assert state.provenance.source_note == (
-        "Raised for DFPT from 12x12x12 to 22x22x22: each k-axis to the next "
+    assert state.provenance.source_note == _phonon_start("0.2747", "0.3500") + (
+        " Raised for DFPT from 12x12x12 to 22x22x22: each k-axis to the next "
         "multiple of its q-axis (q-mesh 11x11x11), so that every q-point is a "
         "difference of k-points, without which the phonons of a metal converge "
         "very slowly in k (Quantum ESPRESSO's PHonon user guide, "
@@ -757,9 +774,9 @@ def test_a_metal_s_occupations_raise_the_mesh_to_a_multiple_of_the_q_mesh(
 def test_a_request_shift_alone_leaves_the_mesh_to_the_rule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#215: a shift sets no mesh, so QRF95's 12x12x12 for bcc Fe is still
-    raised, and keeps the request's shift."""
-    _stub_qrf95(monkeypatch, 0.2747)
+    """#215: a shift sets no mesh, so the 12x12x12 of QRF95's lower interval
+    end for bcc Fe is still raised, and keeps the request's shift."""
+    _stub_qrf95(monkeypatch, 0.35, interval=(0.2747, 0.45))
 
     state = k_sampling(
         _METAL,
@@ -784,11 +801,11 @@ def test_fixed_occupations_raise_the_mesh_to_at_least_the_q_mesh(
     q: QSamplingHumanInput | None,
     mesh: tuple[int, int, int],
 ) -> None:
-    """#215: QRF95 meshes rock-salt NaCl 4x4x4, coarser than its 7x7x7
-    q-points at 0.3 1/A, where Petretto et al. found spurious acoustic
-    frequencies near Gamma; k goes to the q-mesh, also to a request q_grid
-    denser than the default."""
-    _stub_qrf95(monkeypatch, 0.4901)
+    """#215: QRF95's lower interval end meshes rock-salt NaCl 4x4x4, coarser
+    than its 7x7x7 q-points at 0.3 1/A, where Petretto et al. found spurious
+    acoustic frequencies near Gamma; k goes to the q-mesh, also to a request
+    q_grid denser than the default."""
+    _stub_qrf95(monkeypatch, 0.55, interval=(0.4901, 0.6))
 
     state = k_sampling(
         _NON_METAL, written_sodium_chloride(), _FIXED, phonon=PhononKProtocol(q)
@@ -796,8 +813,8 @@ def test_fixed_occupations_raise_the_mesh_to_at_least_the_q_mesh(
 
     assert state.value.mesh == mesh
     assert state.value.k_distance is None
-    assert state.provenance.source_note == (
-        f"Raised for DFPT from 4x4x4 to {'x'.join(map(str, mesh))}: each k-axis "
+    assert state.provenance.source_note == _phonon_start("0.4901", "0.5500") + (
+        f" Raised for DFPT from 4x4x4 to {'x'.join(map(str, mesh))}: each k-axis "
         f"to at least its q-axis (q-mesh {'x'.join(map(str, mesh))}), since a "
         "q-mesh denser than the k-mesh can give spurious acoustic frequencies "
         "near Gamma (Petretto et al., Comput. Mater. Sci. 144, 331 (2018))."
@@ -815,14 +832,48 @@ def test_fixed_occupations_raise_the_mesh_to_at_least_the_q_mesh(
 def test_a_mesh_that_already_meets_the_q_mesh_is_left_as_it_is(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """QRF95's 10x10x10 for diamond Si is denser than its 7x7x7 q-points, so
-    fixed occupations keep the decision whole: spacing, rung, no note."""
-    _stub_qrf95(monkeypatch, 0.2174)
+    """The 10x10x10 of QRF95's lower interval end for diamond Si is denser
+    than its 7x7x7 q-points, so fixed occupations keep the decision whole:
+    spacing, rung, no raise and no notice."""
+    _stub_qrf95(monkeypatch, 0.3, interval=(0.2174, 0.45))
 
     state = k_sampling(_NON_METAL, written_silicon(), _FIXED, phonon=_PHONON)
 
+    lower = KSamplingHumanInput(k_distance=0.2174)
     assert state.value.mesh == (10, 10, 10)
-    assert state == k_sampling(_NON_METAL, written_silicon(), _FIXED)
+    assert state.value == k_sampling(_NON_METAL, written_silicon(), human=lower).value
+    assert state.provenance.source_note == _phonon_start("0.2174", "0.3000")
+
+
+def test_an_scf_step_takes_qrf95_s_median_and_a_phonon_task_its_lower_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#309: with QRF95's interval for diamond Si at [0.2174, 0.45] around a
+    median of 0.3, a step outside the phonon tasks meshes from the median,
+    with no note, and a phonon task's first step from the lower end, the
+    forest's q0.05, with the note naming it and the missing calibration.
+    Both records keep the model's median and whole interval."""
+    prediction = _stub_qrf95(monkeypatch, 0.3, interval=(0.2174, 0.45))
+
+    scf = k_sampling(_NON_METAL, written_silicon(), _FIXED)
+    phonon = k_sampling(_NON_METAL, written_silicon(), _FIXED, phonon=_PHONON)
+
+    assert (scf.value.k_distance, scf.value.mesh) == (
+        0.3,
+        k_distance_to_mesh(written_silicon(), 0.3),
+    )
+    assert (phonon.value.k_distance, phonon.value.mesh) == (0.2174, (10, 10, 10))
+    assert scf.value.mesh < phonon.value.mesh
+    assert scf.provenance.source_note is None
+    assert phonon.provenance.source_note == _phonon_start("0.2174", "0.3000")
+    for state in (scf, phonon):
+        assert state.provenance.field_sources == {
+            "k_distance": "ml",
+            "shift": "heuristic",
+        }
+        assert state.provenance.model == prediction.provenance.model
+        assert state.provenance.model.value == 0.3
+        assert state.provenance.model.details == {"interval": [0.2174, 0.45]}
 
 
 @pytest.mark.parametrize(

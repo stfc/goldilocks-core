@@ -63,7 +63,7 @@ equal steps, so no step is longer than `k_path_distance`. The default is
 | Functional | `PBEsol` |
 | Pseudopotentials | The `efficiency` table for the functional (see [Pseudopotentials](pseudopotentials.md)) |
 | Occupations | Smearing (`cold`, 0.01 Ry) unless the structure is a confirmed insulator |
-| k-point spacing | From the `qrf-kpoints` model; without it, 0.15 Å⁻¹ (metal or unknown) or 0.30 Å⁻¹ (insulator) |
+| k-point spacing | The `qrf-kpoints` model's median (the phonon tasks: its lower interval end); without the model, 0.15 Å⁻¹ (metal or unknown) or 0.30 Å⁻¹ (insulator) |
 | `conv_thr` | Number of atoms × 0.2e-9 Ry |
 | `etot_conv_thr` | Number of atoms × 1e-5 Ry |
 | `mixing_beta`, `electron_maxstep` | 0.4, 80 |

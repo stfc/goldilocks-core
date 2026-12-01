@@ -111,7 +111,11 @@ contains only metals but is a semiconductor.
 ## k-points
 
 **Default.** The `qrf-kpoints` model predicts the k-point spacing
-(`k_distance`) your structure needs. Without the model, the spacing is
+(`k_distance`) your structure needs. Most tasks use its median. The phonon
+tasks use the lower end of its interval (the 5% quantile) for their first
+step (the SCF, `relax` or `vc-relax`), whose mesh ph.x also uses; that end
+gives a denser mesh; the published model's interval is not calibrated, so that end
+carries no coverage guarantee. Without the model, the spacing is
 0.15 Å⁻¹ for a metal or an unknown structure, and 0.30 Å⁻¹ for an insulator.
 Goldilocks turns the spacing into a Γ-centred mesh. Directions that the
 crystal's symmetry relates get the same number of points, and a vacuum
@@ -500,7 +504,7 @@ phonon density of states and for the dispersion along the band task's path.
 | Setting | Default |
 | --- | --- |
 | `q_distance` | 0.3 Å⁻¹, turned into a mesh as for k-points |
-| k-point mesh | Raised against the q-mesh: to a multiple of it with smearing, to at least it with fixed occupations |
+| k-point mesh (first step, also used by ph.x) | From the `qrf-kpoints` model's lower interval end (denser than its median), then raised against the q-mesh: to a multiple of it with smearing, to at least it with fixed occupations |
 | `forc_conv_thr` (relaxation) | 1e-4 Ry/Bohr |
 | `tr2_ph`, `alpha_mix`, `nmix_ph` | 1e-18, 0.4, 8 |
 | `asr` | `simple` |

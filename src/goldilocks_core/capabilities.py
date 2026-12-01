@@ -606,8 +606,12 @@ _SETTING_META: dict[str, _SettingExtra] = {
         "description": (
             "Target k-point spacing along each periodic axis; axes the point "
             "group mixes share the larger count, and a vacuum axis always gets "
-            "one k-point. Heuristic default is 0.15 for metals or when "
-            "metallicity is unknown, 0.30 for a confirmed non-metal."
+            "one k-point. Default: the QRF95 k-point model's median, or for "
+            "the phonon tasks its lower interval end (q0.05, the denser mesh), "
+            "which carries no coverage guarantee, since the published model "
+            "records no calibration. Without that model, the heuristic default "
+            "is 0.15 for metals or when metallicity is unknown, 0.30 for a "
+            "confirmed non-metal."
         ),
     },
     "shift": {
@@ -1410,7 +1414,8 @@ def _tasks() -> list[dict[str, object]]:
                 "phonons are computed at the written geometry, so relax it "
                 "first or use relax-phonon. Unless set, the q-mesh takes "
                 "q_distance 0.3 from aiida-quantumespresso's ph protocol, and "
-                "the scf k-mesh is raised against it; the dispersion takes "
+                "the scf k-mesh, from QRF95's lower interval end, is raised "
+                "against it; the dispersion takes "
                 "k_path_distance 0.025 from its bands protocol."
             ),
             "codes": [_CODE],
@@ -1429,7 +1434,8 @@ def _tasks() -> list[dict[str, object]]:
                 "1e-4 from aiida-quantumespresso's pw protocol, the q-mesh "
                 "q_distance 0.3 from its ph protocol and the dispersion "
                 "k_path_distance 0.025 from its bands protocol, and the "
-                "relaxation's k-mesh is raised against the q-mesh."
+                "relaxation's k-mesh, from QRF95's lower interval end, is "
+                "raised against the q-mesh."
             ),
             "codes": [_CODE],
             "step_count": 5,
@@ -1449,7 +1455,8 @@ def _tasks() -> list[dict[str, object]]:
                 "aiida-quantumespresso's pw protocol, the q-mesh q_distance 0.3 "
                 "from its ph protocol and the dispersion k_path_distance 0.025 "
                 "from its bands protocol; the q-mesh, the relaxation's k-mesh, "
-                "raised against it, and the path are built on the input cell."
+                "from QRF95's lower interval end and raised against it, and the "
+                "path are built on the input cell."
             ),
             "codes": [_CODE],
             "step_count": 5,

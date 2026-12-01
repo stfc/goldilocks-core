@@ -188,12 +188,13 @@ def create_server(
         title="List magnetic orderings",
         description=(
             "List candidate magnetic orderings: ferromagnetic, plus every "
-            "antiferromagnetic candidate enumlib finds. rank_with_mmace also "
-            "ranks them by mMACE energy per atom and marks the lowest as "
-            "recommended, reporting progress; without mMACE on this server the "
-            "listing comes back unranked, with a warning. Writes nothing: to "
-            "prepare inputs for a candidate, send its overrides with the same "
-            "structure to explain or run."
+            "antiferromagnetic and ferrimagnetic candidate in up to twice the "
+            "primitive cell. rank_with_mmace also ranks them by mMACE energy "
+            "per atom and marks the lowest as recommended, reporting progress; "
+            "without mMACE on this server the listing comes back unranked, "
+            "with a warning. Writes nothing: to prepare inputs for a "
+            "candidate, send its overrides with the same structure to explain "
+            "or run."
         ),
     )
     async def magnetic_orderings(
